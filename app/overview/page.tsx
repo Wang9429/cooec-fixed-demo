@@ -148,9 +148,13 @@ export default function OverviewPage() {
   const newAlerts = useMemo(
     () =>
       (runtime.alerts ?? []).filter(
-        (a) => a.firstTriggeredAt >= filters.periodStart && a.firstTriggeredAt <= filters.periodEnd && a.firstTriggeredAt <= filters.asOf,
+        (a) =>
+          a.firstTriggeredAt >= filters.periodStart &&
+          a.firstTriggeredAt <= filters.periodEnd &&
+          a.firstTriggeredAt <= filters.asOf &&
+          orgIds.has(a.orgId),
       ),
-    [runtime.alerts, filters.periodStart, filters.periodEnd, filters.asOf],
+    [runtime.alerts, filters.periodStart, filters.periodEnd, filters.asOf, orgIds],
   );
   const executedRuleCount = useMemo(() => {
     const ids = new Set<string>();
@@ -158,10 +162,10 @@ export default function OverviewPage() {
       if (e.window_end >= filters.periodStart && e.window_end <= filters.periodEnd && e.evaluated_at <= filters.asOf) ids.add(e.rule_id);
     }
     for (const b of runtime.batches ?? []) {
-      if (b.kind === "formal" && b.status === "completed") ids.add(b.ruleId);
+      if (b.kind === "formal" && b.status === "completed" && b.businessDate <= filters.asOf && (orgIds.has(b.orgId) || b.orgId === "ORG-HQ")) ids.add(b.ruleId);
     }
     return ids.size;
-  }, [runtime.batches, filters.periodStart, filters.periodEnd, filters.asOf]);
+  }, [runtime.batches, filters.periodStart, filters.periodEnd, filters.asOf, orgIds]);
   const monitoredScenarioCount = useMemo(() => {
     const ids = new Set<string>();
     for (const row of seed.scenario_monitoring_coverage) {

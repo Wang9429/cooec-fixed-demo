@@ -3,14 +3,24 @@
 import React, { useMemo, useState } from "react";
 import { IconBell } from "@/components/icons";
 import { useDemoStore } from "@/lib/store";
+import { riskVisible } from "@/lib/config";
 
 export default function MessageBell({ onOpenRisk }: { onOpenRisk: (riskId: string) => void }) {
-  const { runtime, user, markMessageRead, markAllMessagesRead } = useDemoStore();
+  const { runtime, user, markMessageRead, markAllMessagesRead, risks } = useDemoStore();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<"unread" | "all">("unread");
   const mine = useMemo(
-    () => (runtime.messages ?? []).filter((m) => m.userId === user?.id).slice().reverse(),
-    [runtime.messages, user?.id],
+    () =>
+      (runtime.messages ?? [])
+        .filter((m) => m.userId === user?.id)
+        .filter((m) => {
+          if (!m.riskId) return true;
+          const risk = risks.find((r) => r.id === m.riskId);
+          return !risk || riskVisible(user, risk);
+        })
+        .slice()
+        .reverse(),
+    [runtime.messages, user, risks],
   );
   const unread = mine.filter((m) => !m.read);
   const rows = tab === "unread" ? unread : mine;

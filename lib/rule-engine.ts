@@ -270,18 +270,18 @@ export function evaluateDuplicatePayments(payments: PaymentFact[], params: Engin
   const incomplete: EvalFact[] = [];
 
   for (const p of unique) {
-    if (p.amount_wan_cny == null || !p.payer_org_id) {
+    if (p.amount_wan_cny == null || !p.payer_org_id || !p.counterparty_id) {
       incomplete.push({
         objectId: p.id,
         objectName: p.id,
         orgId: p.payer_org_id || orgIdFallback,
         outcome: "insufficient",
         severity: null,
-        reason: "付款主体或金额缺失，不能判断是否构成重复付款候选。",
+        reason: "付款主体、交易对手或金额缺失，不能判断是否构成重复付款候选。",
         formula: "按付款主体、交易对手、金额匹配候选，同一凭证去重",
         inputs: { ...p },
         fingerprint: `${p.id}|insufficient`,
-        missing: [p.amount_wan_cny == null ? "金额" : "付款主体"],
+        missing: [p.amount_wan_cny == null ? "金额" : !p.payer_org_id ? "付款主体" : "交易对手"],
         relatedObjectIds: [p.id],
       });
       continue;
@@ -359,7 +359,8 @@ export function evaluateHoldings(rows: HoldingFact[], params: EngineParams): Eva
     const investee = list[0].investee_id;
     const orgId = list.find((r) => r.owner_org_id)?.owner_org_id ?? "ORG-HQ";
     const missingSource = list.filter((r) => r.pct == null || !r.effective_date || !r.snapshot_date);
-    if (list.length < 2 || missingSource.length) {
+    const sourceTypes = new Set(list.map((r) => r.source_type).filter(Boolean));
+    if (sourceTypes.size < 2 || missingSource.length) {
       facts.push({
         objectId: investee,
         objectName: investee,
@@ -530,6 +531,7 @@ export function evaluateEventExposure(
       }
       const overlap = projectRoutes.filter((r) => routes.includes(r));
       const related = exposures.filter((e) => e.project_id === project.id && (!e.event_id || e.event_id === event.id));
+      const missingRoute = related.filter((e) => !e.route_id);
       if (!overlap.length) {
         facts.push({
           objectId: `${event.id}::${project.id}`,
@@ -562,7 +564,23 @@ export function evaluateEventExposure(
         });
         continue;
       }
-      const open = related.filter((e) => !e.ended && e.status !== "ended" && e.status !== "closed");
+      if (missingRoute.length) {
+        facts.push({
+          objectId: `${event.id}::${project.id}`,
+          objectName: `${project.name} / ${event.title}`,
+          orgId: project.owner_org_id,
+          outcome: "insufficient",
+          severity: null,
+          reason: "敞口未标明对应航线，无法判断是否落在受影响航线上。",
+          formula: "敞口须对应受影响航线",
+          inputs: { overlap, exposures: related.map((e) => e.id) },
+          fingerprint: `${event.id}|${project.id}|exposure-route-missing`,
+          missing: ["敞口对应航线"],
+          relatedObjectIds: [event.id, project.id, ...related.map((e) => e.id)],
+        });
+        continue;
+      }
+      const open = related.filter((e) => !e.ended && e.status !== "ended" && e.status !== "closed" && e.route_id && overlap.includes(e.route_id));
       if (!open.length) {
         facts.push({
           objectId: `${event.id}::${project.id}`,

@@ -60,15 +60,18 @@ async function state() {
   });
 }
 async function searchCase(id) {
-  await clickText("button", "全部授权事项");
+  await clickText("button", "我的待办");
   const search = await page.$('input[placeholder="搜索事项编号、摘要或主对象"]');
   if (search) {
     await search.click({ clickCount: 3 });
     await search.type(id);
     await new Promise((r) => setTimeout(r, 300));
   }
+  const visible = await page.evaluate((riskId) => document.body.innerText.includes(riskId), id);
+  if (!visible) return false;
   await clickText("button, td, a", id);
   await new Promise((r) => setTimeout(r, 400));
+  return true;
 }
 async function fillNote(textValue) {
   const area = await page.$("textarea");
@@ -197,7 +200,10 @@ log("T07", "可写入隔离测试项目", saved && (await text()).includes("已�
 await clickText("button", "试算所选规则");
 await new Promise((r) => setTimeout(r, 500));
 body = await text();
-log("T08", "试算 9600/10000 为关注且不派单", body.includes("试算完成") && body.includes("不写入正式预警"), body.includes("试算完成") ? "试算完成" : "未见试算完成提示");
+const trialState = await state();
+const trialBatch = [...(trialState?.runtime?.batches ?? [])].reverse().find((b) => b.kind === "trial");
+const trialFact = trialBatch?.facts?.find((f) => f.objectId === "TEST-FA-9600");
+log("T08", "试算 9600/10000 为关注且不派单", body.includes("试算完成") && trialFact?.severity === "yellow" && trialFact?.inputs?.attention_eac_ratio_gte === 0.95 && !(trialState?.risks ?? []).some((r) => r.primary_object_id === "TEST-FA-9600"), trialFact ? `${trialFact.severity}/${trialFact.inputs?.attention_eac_ratio_gte}` : "无试算事实");
 
 await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 600));
@@ -212,6 +218,7 @@ await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 400));
 const afterDup = await state();
 log("T09", "同批重复提交不新增事项", Boolean(afterDup && afterFirst && afterDup.risks.filter((r) => r.primary_object_id === "TEST-FA-9600").length === afterFirst.risks.filter((r) => r.primary_object_id === "TEST-FA-9600").length));
+log("T09", "同批重复提交不新增正式批次和命中记录", Boolean(afterDup && afterFirst && afterDup.runtime.batches.filter((b) => b.kind === "formal").length === afterFirst.runtime.batches.filter((b) => b.kind === "formal").length && afterDup.runtime.hitLogs.length === afterFirst.runtime.hitLogs.length));
 
 await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 400));
@@ -234,9 +241,9 @@ log("T10", "工作台区分我的待办", body.includes("我的待办"));
 
 if (created) {
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-  await searchCase(created[1]);
+  const openedFromMine = await searchCase(created[1]);
   const openedText = await text();
-  log("T11", "可打开新事项", openedText.includes(created[1]) && (openedText.includes("认领核查") || openedText.includes("核查")), openedText.includes(created[1]) ? created[1] : openedText.slice(0, 180));
+  log("T11", "监管A从我的待办打开新事项", openedFromMine && openedText.includes(created[1]) && (openedText.includes("认领核查") || openedText.includes("核查")), openedText.includes(created[1]) ? created[1] : openedText.slice(0, 180));
   await clickText("button", "认领核查");
   await fillNote("已核对百分之九十六触发依据，开始核查。");
   await clickText("button", "确认认领核查");
@@ -263,10 +270,14 @@ if (created) {
   await clickText("button", "确认核查确认需整改");
   await new Promise((r) => setTimeout(r, 400));
   log("T11", "确认整改后进入整改中", (await state())?.risks.find((r) => r.id === created[1])?.status === "rectifying");
+  const afterConfirm = await state();
+  log("T11", "确认整改后监管A我的待办不再包含该事项", !(afterConfirm?.runtime?.todos ?? []).some((t) => t.riskId === created[1] && t.status === "open" && t.assigneeUserId === "USER-HQ-REG"));
+  log("T11", "确认整改后A1接到唯一整改待办", (afterConfirm?.runtime?.todos ?? []).filter((t) => t.riskId === created[1] && t.status === "open" && t.assigneeUserId === "USER-A1").length === 1);
 
   await switchUser("三级单位A1经办人员");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-  await searchCase(created[1]);
+  const a1Opened = await searchCase(created[1]);
+  log("T11", "A1从我的待办接续整改", a1Opened);
   await clickText("button", "提交整改并申请复核");
   await fillNote("已提交整改说明和合成佐证材料，申请复核。");
   await clickText("button", "确认提交整改并申请复核");
@@ -275,7 +286,8 @@ if (created) {
 
   await switchUser("总部复核人员B");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-  await searchCase(created[1]);
+  const reviewOpened = await searchCase(created[1]);
+  log("T11", "复核B从我的待办接续复核", reviewOpened);
   await clickText("button", "复核退回");
   await fillNote("整改说明不足，请补充压降测算依据。");
   await clickText("button", "确认复核退回");
@@ -284,7 +296,7 @@ if (created) {
 
   await switchUser("三级单位A1经办人员");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-  await searchCase(created[1]);
+  log("T11", "退回后A1从我的待办接续补正", await searchCase(created[1]));
   await clickText("button", "提交整改并申请复核");
   await fillNote("已按退回意见补充测算依据并再次提交。");
   await clickText("button", "确认提交整改并申请复核");
@@ -292,7 +304,7 @@ if (created) {
 
   await switchUser("总部复核人员B");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-  await searchCase(created[1]);
+  log("T11", "再次提交后复核B从我的待办接续关闭", await searchCase(created[1]));
   await clickText("button", "复核通过");
   await fillNote("复核材料齐全，同意关闭该整改事项。");
   await clickText("button", "确认复核通过");
@@ -372,7 +384,12 @@ await shot("11-investment-1366");
 body = await text();
 const visible1366 = await page.evaluate(() => {
   const names = ["在管投资项目数", "投资计划执行率", "预计完工投资偏差率", "预计超概项目数", "重大资产低利用率净值占比", "储备谋划", "运营及后评价", "监管场景执行情况"];
-  return names.every((n) => document.body.innerText.includes(n)) && Boolean([...document.querySelectorAll("td, button")].find((e) => (e.textContent || "").includes("R01") || (e.textContent || "").includes("查看详情")));
+  const inView = (text) => [...document.querySelectorAll("body *")].some((el) => {
+    if (!(el.textContent || "").includes(text)) return false;
+    const r = el.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight && r.height > 0;
+  });
+  return names.every(inView) && inView("R01");
 });
 log("T18", "1366 投资页可见五指标、八环节、执行概况和清单", visible1366, body.includes("R01") ? "可见事项" : "未见清单行");
 
@@ -386,8 +403,10 @@ await page.goto(`${BASE}/settings?tab=rules`, { waitUntil: "networkidle0" });
 log("T17", "配置管理员可打开规则页", (await text()).includes("监测规则"));
 await switchUser("总部监管人员A");
 
-const unexpected = errors.filter((e) => !e.includes("React error #418"));
-log("T17", "无新增未捕获脚本错误", unexpected.length === 0, unexpected.slice(0, 3).join(" | ") || (errors.length ? "资金页既有水合提示仍在，基线 main 同样出现" : ""));
+const hydration = errors.filter((e) => e.includes("React error #418") || e.includes("Hydration"));
+const unexpected = errors.filter((e) => !e.includes("React error #418") && !e.includes("Hydration"));
+log("T17", "无新增未捕获脚本错误", unexpected.length === 0, unexpected.slice(0, 3).join(" | ") || (hydration.length ? `保留水合告警 ${hydration.length} 条，未从原始记录删除` : ""));
+fs.writeFileSync(`${OUT}/page-errors.json`, JSON.stringify({ errors, hydration, unexpected }, null, 2));
 
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(`${OUT}/t01-t18-results.json`, JSON.stringify({ results, failed: failed.length }, null, 2));

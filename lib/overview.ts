@@ -261,6 +261,26 @@ export function validHitRecords(scope: OverviewScope, domain?: DomainId): HitRec
     }
   }
 
+  for (const risk of scope.risks) {
+    if (risk.source_kind !== "auto" || !risk.rule_id) continue;
+    if (risk.first_seen_at > scope.asOf) continue;
+    if (risk.status === "excluded" || risk.close_reason === "excluded") continue;
+    if (!scope.orgIds.has(risk.owner_org_id)) continue;
+    if (!objectAllowedInScope(risk.primary_object_id, scope.allowedObjectIds)) continue;
+    const d = domainFromRule(risk.rule_id);
+    if (domain && d && d !== domain) continue;
+    const k = key(risk.rule_id, risk.primary_object_id);
+    if (excluded.has(k) || map.has(k)) continue;
+    map.set(k, {
+      ruleId: risk.rule_id,
+      objectId: risk.primary_object_id,
+      objectType: findObject(risk.primary_object_id)?.type ?? "object",
+      orgId: risk.owner_org_id,
+      domain: d,
+      evaluationId: risk.alert_id ?? risk.id,
+    });
+  }
+
   return [...map.values()].sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.objectId.localeCompare(b.objectId));
 }
 

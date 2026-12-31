@@ -90,7 +90,6 @@ export function isRectifiedClosedInPeriod(
 ): boolean {
   if (r.status !== "closed") return false;
   if (r.close_reason !== "rectified") return false;
-  if ((r.reopened_count ?? 0) > 0) return false;
   const closed = r.verified_closed_at ?? r.closed_at;
   if (!closed) return false;
   if (closed > asOf) return false;
@@ -125,11 +124,69 @@ export function statusAtAsOf(r: RiskCase, asOf: string, actions: CaseAction[] = 
   return r.status;
 }
 
+function taskTypeForStatus(status: RiskStatus): RiskCase["current_task_type"] {
+  if (status === "tracking") return "tracking";
+  if (status === "rectifying") return "rectification";
+  if (status === "pending_verification") return "verification";
+  return "investigation";
+}
+
 export function riskAtAsOf(r: RiskCase, asOf: string, actions: CaseAction[] = seed.case_actions): RiskCase | null {
   const status = statusAtAsOf(r, asOf, actions);
   if (!status) return null;
-  if (status === r.status) return r;
-  return { ...r, status };
+  const relevant = actions
+    .filter((a) => a.risk_id === r.id && a.effective_date <= asOf)
+    .sort((a, b) => a.sequence - b.sequence || a.effective_date.localeCompare(b.effective_date));
+  const snap: RiskCase = { ...r, status, current_task_type: taskTypeForStatus(status) };
+  if (status !== "closed" && status !== "excluded") {
+    snap.closed_at = null;
+    snap.close_reason = null;
+    snap.verified_at = null;
+    snap.verified_closed_at = null;
+    snap.verification_result = status === "rectifying" && relevant.some((a) => a.action === "return_verification") ? "returned" : null;
+  } else {
+    const closeAction = [...relevant].reverse().find((a) => a.to_status === "closed" || a.action === "pass_verification" || a.action === "exclude" || a.action === "end_tracking");
+    if (closeAction) {
+      snap.closed_at = closeAction.effective_date;
+      if (closeAction.action === "pass_verification") {
+        snap.close_reason = "rectified";
+        snap.verified_closed_at = closeAction.effective_date;
+        snap.verified_at = closeAction.effective_date;
+        snap.verification_result = "passed";
+      } else if (closeAction.action === "exclude") {
+        snap.close_reason = "excluded";
+      } else if (closeAction.action === "end_tracking") {
+        snap.close_reason = "tracking_ended";
+      }
+    }
+  }
+  const claim = [...relevant].reverse().find((a) => a.action === "claim" || a.action === "assign");
+  const confirm = [...relevant].reverse().find((a) => a.action === "confirm_rectification");
+  const submit = [...relevant].reverse().find((a) => a.action === "submit_rectification");
+  const ret = [...relevant].reverse().find((a) => a.action === "return_verification");
+  if (status === "investigating" || status === "pending_review" || status === "tracking") {
+    if (claim) {
+      snap.assignee_display_name = claim.actor;
+    }
+  }
+  if (status === "rectifying") {
+    snap.assignee_display_name = r.rectification_plan?.responsible_display_name ?? snap.assignee_display_name;
+    snap.assignee_user_id = r.rectification_plan?.responsible_user_id ?? snap.assignee_user_id;
+  }
+  if (status === "pending_verification") {
+    snap.assignee_user_id = "USER-HQ-REVIEW";
+    snap.assignee_display_name = "总部复核人员B";
+  }
+  if (status === "investigating" && claim && !confirm) {
+    snap.assignee_user_id = r.assignee_user_id && relevant.some((a) => a.action === "claim") ? (claim.actor.includes("总部监管") ? "USER-HQ-REG" : snap.assignee_user_id) : snap.assignee_user_id;
+  }
+  void submit;
+  void ret;
+  if (relevant.length === 0 && r.first_seen_at <= asOf && r.status !== status) {
+    snap.assignee_user_id = null;
+    snap.assignee_display_name = null;
+  }
+  return snap;
 }
 
 export function isOpenRectificationAt(r: RiskCase, asOf: string, actions: CaseAction[] = seed.case_actions): boolean {

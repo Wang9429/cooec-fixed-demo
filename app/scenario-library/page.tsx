@@ -83,17 +83,17 @@ export default function ScenarioLibraryPage() {
 
   const catalogRows = useMemo(
     () =>
-      catalog.scenarios.filter((s) => {
+      liveCatalog.subscenarios.filter((s) => {
         if (isRetiredSupervisionDomain(s.domain)) return false;
         if (domainFilter !== "all" && s.domain !== domainFilter) return false;
-        if (adoptionFilter !== "all" && s.adoption_mode !== adoptionFilter) return false;
+        if (adoptionFilter !== "all" && s.execution_mode !== adoptionFilter && adoptionFilter !== "结构化监测") return false;
         if (q.trim()) {
           const k = q.trim().toLowerCase();
-          return `${s.id}${s.name}${s.original_scene}`.toLowerCase().includes(k);
+          return `${s.id}${s.name}`.toLowerCase().includes(k);
         }
         return true;
       }),
-    [domainFilter, adoptionFilter, q],
+    [liveCatalog.subscenarios, domainFilter, adoptionFilter, q],
   );
 
   const suppRows = useMemo(
@@ -118,8 +118,8 @@ export default function ScenarioLibraryPage() {
   });
   const indicators = catalog.indicators.filter((i) => !isRetiredSupervisionDomain(i.domain));
   const domainOptions = Object.values(DOMAIN_META).filter((m) => !isRetiredSupervisionDomain(m.id));
-  const scenarioTotal = catalog.scenarios.filter((s) => !isRetiredSupervisionDomain(s.domain)).length;
-  const supplementalTotal = supplemental.filter((s) => !isRetiredSupervisionDomain(s.domain)).length;
+  const scenarioTotal = liveCatalog.subscenarios.filter((s) => !isRetiredSupervisionDomain(s.domain)).length;
+  const supplementalTotal = 0;
   const parameterRows = Object.entries(seed.demo_rule_parameters).filter(
     ([k, v]) => typeof v === "object" && v !== null && !isRetiredSupervisionRuleId(k),
   );
@@ -193,14 +193,14 @@ export default function ScenarioLibraryPage() {
                 ["场景ID", "领域", "监管子场景", "一级监管场景", "纳入方式", "主归属阶段", "来源工作表", "来源行号", "关联指标"],
                 (tab === "scenarios" ? catalogRows : []).map((s) => [
                   s.id,
-                  DOMAIN_META[s.domain].label,
+                  DOMAIN_META[s.domain as keyof typeof DOMAIN_META]?.label ?? s.domain,
                   s.name,
-                  s.original_scene,
-                  s.adoption_mode,
+                  liveCatalog.groups.find((g) => g.id === s.parent_id)?.name ?? s.parent_id,
+                  s.execution_mode,
                   phaseName(s.primary_phase_id),
-                  s.source_sheet,
-                  s.source_row,
-                  s.indicator_ids.join("/"),
+                  "当前配置",
+                  "",
+                  (catalog.scenarios.find((x) => x.id === s.id)?.indicator_ids ?? []).join("/"),
                 ]),
                 { title: "投资监管场景清单", scopeLines: [`版本 ${catalog.version}`, `来源文件 ${catalog.source.filename}`] },
               );
@@ -266,7 +266,7 @@ export default function ScenarioLibraryPage() {
 
       {tab === "scenarios" && viewMode === "list" && (
         <Card title="监管场景">
-          <DataTable<CatalogScenario>
+          <DataTable
             rows={catalogRows}
             rowKey={(s) => s.id}
             onRowClick={(s) => openScenario(s.id)}
@@ -275,22 +275,18 @@ export default function ScenarioLibraryPage() {
             compactEmpty
             columns={[
               { key: "id", title: "场景ID", width: "96px", nowrap: true, render: (s) => <span className="num">{s.id}</span> },
-              { key: "domain", title: "领域", width: "110px", nowrap: true, render: (s) => DOMAIN_META[s.domain].label },
+              { key: "domain", title: "领域", width: "110px", nowrap: true, render: (s) => DOMAIN_META[s.domain as keyof typeof DOMAIN_META]?.label ?? s.domain },
               { key: "name", title: "监管子场景", minWidth: "180px", render: (s) => s.name },
               {
                 key: "origin",
                 title: "一级监管场景",
-                render: (s) => <span className="text-[13px] text-textsub">{s.original_scene}</span>,
+                render: (s) => <span className="text-[13px] text-textsub">{liveCatalog.groups.find((g) => g.id === s.parent_id)?.name ?? s.parent_id}</span>,
               },
               {
                 key: "adoption",
                 title: "纳入方式",
                 width: "116px",
-                render: (s) => (
-                  <Tag tone={s.adoption_mode === "结构化监测" ? "brand" : s.adoption_mode === "线索核查" ? "amber" : "neutral"}>
-                    {s.adoption_mode}
-                  </Tag>
-                ),
+                render: (s) => <Tag tone="brand">{s.execution_mode}</Tag>,
               },
               { key: "phase", title: "主归属阶段", width: "120px", render: (s) => phaseName(s.primary_phase_id) },
               {
@@ -313,14 +309,17 @@ export default function ScenarioLibraryPage() {
                 key: "kri",
                 title: "关联指标",
                 width: "120px",
-                render: (s) => (s.indicator_ids.length ? s.indicator_ids.join("、") : <span className="text-textsub">无</span>),
+                render: (s) => {
+                  const ids = catalog.scenarios.find((x) => x.id === s.id)?.indicator_ids ?? [];
+                  return ids.length ? ids.join("、") : <span className="text-textsub">无</span>;
+                },
               },
             ]}
           />
         </Card>
       )}
 
-      {tab === "scenarios" && viewMode === "list" && (
+      {false && tab === "scenarios" && viewMode === "list" && (
         <Card title="补充监管场景">
           <DataTable
             rows={suppRows}
@@ -506,7 +505,12 @@ export default function ScenarioLibraryPage() {
               items={[
                 {
                   label: "预计完工投资",
-                  value: "达到概算 95% 为关注，超过 100% 为高风险；等于 100% 按底稿只属于关注。",
+                  value: (() => {
+                    const rule = liveCatalog.rules.find((r) => r.id === "FA-R20-01");
+                    const attention = Number(rule?.published?.parameters.attention_eac_ratio_gte ?? 0.95) * 100;
+                    const red = Number(rule?.published?.parameters.red_eac_ratio_gt ?? 1) * 100;
+                    return `现行生效版本：达到概算 ${attention}% 为关注，超过 ${red}% 为高风险。底稿原文参数另行保留，不替代当前发布版本。`;
+                  })(),
                 },
                 {
                   label: "进度与关键路径",

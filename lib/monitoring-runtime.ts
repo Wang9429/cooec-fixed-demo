@@ -21,6 +21,7 @@ import {
   type RuntimeState,
   type TodoRecord,
 } from "./runtime-model";
+import { config, riskVisible } from "./config";
 import type { CaseAction, DomainId, RiskCase, RuleEvaluation, Severity } from "./types";
 
 export interface RuntimeActor {
@@ -67,10 +68,16 @@ function cloneRuntime(runtime: RuntimeState): RuntimeState {
 }
 
 function orgAllowed(orgId: string, scopeOrg: string, isolated: IsolatedDataset | null): boolean {
+  if (orgId === "ORG-TEST" || isolated?.orgId === orgId) {
+    return scopeOrg === "ORG-TEST" || scopeOrg === "ORG-HQ" || scopeOrg === "all";
+  }
   if (scopeOrg === "ORG-HQ" || scopeOrg === "all") return true;
   if (orgId === scopeOrg) return true;
-  if (isolated && (scopeOrg === isolated.orgId || orgId === isolated.orgId)) return scopeOrg === isolated.orgId ? orgId === isolated.orgId : true;
   return orgId === scopeOrg;
+}
+
+function includeIsolated(scopeOrg: string): boolean {
+  return scopeOrg === "ORG-TEST" || scopeOrg === "ORG-HQ" || scopeOrg === "all";
 }
 
 function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact[]; template: RuleTemplateId } | { error: string } {
@@ -78,7 +85,8 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
   if (!template) return { error: "当前规则没有可执行模板，不能伪造执行成功。" };
   const params = mergeParams(template, req.params);
   const isolated = runtime.isolated;
-  const useIsolated = req.orgId === "ORG-TEST" || req.sourceBatchId.startsWith("ISO-");
+  const useIsolated = req.orgId === "ORG-TEST";
+  const withIsolated = includeIsolated(req.orgId);
 
   if (template === "eac_ratio") {
     const seedProjects = useIsolated
@@ -94,7 +102,7 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
             eac_complete: p.eac_complete ?? (p.eac != null),
             budget_version_valid: p.effective_approved_budget != null,
           }));
-    const extra = (isolated?.projects ?? []).filter((p) => useIsolated || orgAllowed(p.owner_org_id, req.orgId, isolated));
+    const extra = withIsolated ? (isolated?.projects ?? []).filter((p) => orgAllowed(p.owner_org_id, req.orgId, isolated) || req.orgId === "ORG-HQ" || req.orgId === "ORG-TEST") : [];
     return { template, facts: evaluateFaProjects([...seedProjects, ...extra], params) };
   }
 
@@ -120,7 +128,7 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
             };
           })
           .filter((p) => orgAllowed(p.payer_org_id, req.orgId, isolated));
-    const extra = (isolated?.payments ?? []).filter((p) => useIsolated || orgAllowed(p.payer_org_id, req.orgId, isolated));
+    const extra = withIsolated ? (isolated?.payments ?? []) : [];
     return { template, facts: evaluateDuplicatePayments([...seedPays, ...extra], params) };
   }
 
@@ -134,7 +142,7 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
             owner_org_id: matter?.owner_org_id ?? "ORG-A1",
           };
         });
-    const extra = isolated?.holdings ?? [];
+    const extra = withIsolated ? (isolated?.holdings ?? []) : [];
     return { template, facts: evaluateHoldings([...seedRows, ...extra], params) };
   }
 
@@ -169,9 +177,9 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
   return {
     template,
     facts: evaluateEventExposure(
-      [...seedEvents, ...(isolated?.events ?? [])],
-      [...seedProjects, ...(isolated?.projectRoutes ?? [])],
-      [...seedExp, ...(isolated?.exposures ?? [])],
+      [...seedEvents, ...(withIsolated ? isolated?.events ?? [] : [])],
+      [...seedProjects, ...(withIsolated ? isolated?.projectRoutes ?? [] : [])],
+      [...seedExp, ...(withIsolated ? isolated?.exposures ?? [] : [])],
       params,
       runtime.businessDate,
     ),
@@ -189,12 +197,17 @@ function nextId(prefix: string, existing: string[]): string {
   return id;
 }
 
-function receivers(users: RunRequest["users"], orgId: string): string[] {
+function userCanSee(userId: string, risk: Pick<RiskCase, "owner_org_id" | "primary_object_id" | "domains" | "rule_id" | "scenario_ids">): boolean {
+  const user = config.users.find((u) => u.id === userId);
+  return riskVisible(user, risk);
+}
+
+function receivers(users: RunRequest["users"], orgId: string, risk?: Pick<RiskCase, "owner_org_id" | "primary_object_id" | "domains" | "rule_id" | "scenario_ids">): string[] {
   const enabled = users.filter((u) => u.status === "enabled");
   const hq = enabled.filter((u) => u.role_ids.includes("ROLE-HQ-SUPERVISE") && u.id !== "USER-HQ-REVIEW").map((u) => u.id);
-  const unit = enabled.filter((u) => u.role_ids.includes("ROLE-UNIT") && (u.org_id === orgId || orgId.startsWith(u.org_id))).map((u) => u.id);
-  const ids = [...new Set([...hq, ...unit])];
-  return ids.length ? ids : enabled.filter((u) => u.role_ids.includes("ROLE-HQ-SUPERVISE")).map((u) => u.id);
+  const unit = enabled.filter((u) => u.role_ids.includes("ROLE-UNIT") && (orgId === "ORG-TEST" ? u.id === "USER-A1" : u.org_id === orgId || orgId.startsWith(u.org_id))).map((u) => u.id);
+  const ids = [...new Set([...hq, ...unit])].filter((id) => !risk || userCanSee(id, risk));
+  return ids.length ? ids : enabled.filter((u) => u.role_ids.includes("ROLE-HQ-SUPERVISE") && u.id !== "USER-HQ-REVIEW" && (!risk || userCanSee(u.id, risk))).map((u) => u.id);
 }
 
 function pushMessage(
@@ -234,6 +247,7 @@ function openTodo(runtime: RuntimeState, risk: RiskCase, node: TodoRecord["node"
   const existing = runtime.todos.find((t) => t.riskId === risk.id && t.status === "open" && t.node === node);
   if (existing) {
     existing.candidateUserIds = candidates;
+    existing.assigneeUserId = risk.assignee_user_id ?? null;
     existing.dueDate = due;
     return existing;
   }
@@ -255,16 +269,19 @@ function sameOpenRisk(risks: RiskCase[], ruleId: string, fact: EvalFact): RiskCa
   return risks.find((r) => {
     if (r.rule_id !== ruleId) return false;
     if (["closed", "excluded"].includes(r.status)) return false;
-    if (r.primary_object_id === fact.objectId) return true;
     if (r.hit_fingerprint && r.hit_fingerprint === fact.fingerprint) return true;
+    if (ruleId === "INT-R01") return false;
+    if (r.primary_object_id === fact.objectId) return true;
     return false;
   });
 }
 
 function excludedSameEvidence(risks: RiskCase[], ruleId: string, fact: EvalFact): RiskCase | undefined {
-  return risks.find(
-    (r) => r.rule_id === ruleId && r.status === "excluded" && (r.hit_fingerprint === fact.fingerprint || r.primary_object_id === fact.objectId),
-  );
+  return risks.find((r) => r.rule_id === ruleId && r.status === "excluded" && r.hit_fingerprint === fact.fingerprint);
+}
+
+function previousExcluded(risks: RiskCase[], ruleId: string, fact: EvalFact): RiskCase | undefined {
+  return risks.find((r) => r.rule_id === ruleId && (r.status === "excluded" || r.status === "closed") && r.primary_object_id === fact.objectId);
 }
 
 export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: RuntimeBundle; batch: RunBatch; error?: string } {
@@ -387,7 +404,7 @@ export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: Ru
       if (upgraded) {
         pushMessage(
           runtime,
-          receivers(req.users, open.owner_org_id),
+          receivers(req.users, open.owner_org_id, open),
           open.id,
           "upgrade",
           `${open.id} 风险升级为高风险`,
@@ -399,7 +416,7 @@ export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: Ru
       continue;
     }
 
-    const closedPrev = risks.find((r) => r.rule_id === req.ruleId && r.primary_object_id === fact.objectId && r.status === "closed");
+    const closedPrev = previousExcluded(risks, req.ruleId, fact);
     const riskId = nextId("R-RUN", risks.map((r) => r.id));
     const due = addDaysSafe(runtime.businessDate, runtime.reminderPolicy.investigationDays);
     const risk: RiskCase = {
@@ -473,7 +490,7 @@ export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: Ru
       businessDate: runtime.businessDate,
       inputs: fact.inputs,
     });
-    const candidateIds = receivers(req.users, risk.owner_org_id);
+    const candidateIds = receivers(req.users, risk.owner_org_id, risk);
     if (!candidateIds.length) {
       openTodo(runtime, risk, "assign", req.users.filter((u) => u.role_ids.includes("ROLE-HQ-SUPERVISE")).map((u) => u.id), due, runtime.businessDate);
       pushMessage(
@@ -546,30 +563,34 @@ export function syncTodosAfterAction(
   event: string,
 ): RuntimeState {
   const next = cloneRuntime(runtime);
-  const candidates = receivers(users, risk.owner_org_id);
+  const candidates = receivers(users, risk.owner_org_id, risk);
   if (risk.status === "pending_review" || risk.status === "investigating") {
     openTodo(next, risk, "investigation", risk.assignee_user_id ? [risk.assignee_user_id] : candidates, risk.current_task_due_date, businessDate);
   } else if (risk.status === "tracking") {
     openTodo(next, risk, "tracking", risk.assignee_user_id ? [risk.assignee_user_id] : candidates, risk.tracking_next_date ?? risk.current_task_due_date, businessDate);
   } else if (risk.status === "rectifying") {
-    const rectifiers = users.filter((u) => u.status === "enabled" && (u.role_ids.includes("ROLE-UNIT") || u.role_ids.includes("ROLE-PROJECT") || u.id === "USER-A1")).map((u) => u.id);
-    openTodo(next, risk, "rectification", rectifiers.length ? rectifiers : candidates, risk.rectification_plan?.due_date ?? risk.current_task_due_date, businessDate);
+    const rectifier = risk.assignee_user_id ?? risk.rectification_plan?.responsible_user_id ?? "USER-A1";
+    openTodo(next, { ...risk, assignee_user_id: rectifier }, "rectification", [rectifier], risk.rectification_plan?.due_date ?? risk.current_task_due_date, businessDate);
   } else if (risk.status === "pending_verification") {
-    openTodo(next, risk, "verification", users.filter((u) => u.id === "USER-HQ-REVIEW").map((u) => u.id), risk.rectification_plan?.due_date ?? risk.current_task_due_date, businessDate);
+    openTodo(next, { ...risk, assignee_user_id: "USER-HQ-REVIEW" }, "verification", ["USER-HQ-REVIEW"], risk.rectification_plan?.due_date ?? risk.current_task_due_date, businessDate);
   } else {
     next.todos.filter((t) => t.riskId === risk.id && t.status === "open").forEach((t) => {
       t.status = "done";
     });
     const alert = next.alerts.find((a) => a.riskId === risk.id);
-    if (alert) alert.status = "closed";
+    if (alert) alert.status = risk.status === "excluded" ? "closed" : "closed";
   }
 
-  const notifyIds =
+  const notifyIds = (
     risk.status === "pending_verification"
-      ? users.filter((u) => u.id === "USER-HQ-REVIEW").map((u) => u.id)
+      ? ["USER-HQ-REVIEW"]
       : risk.status === "rectifying"
-        ? users.filter((u) => u.role_ids.includes("ROLE-UNIT") || u.id === "USER-A1").map((u) => u.id)
-        : candidates;
+        ? [risk.assignee_user_id ?? risk.rectification_plan?.responsible_user_id ?? "USER-A1"]
+        : risk.assignee_user_id
+          ? [risk.assignee_user_id]
+          : candidates
+  ).filter((id) => userCanSee(id, risk));
+  const round = next.todos.filter((t) => t.riskId === risk.id && t.node === (risk.status === "pending_verification" ? "verification" : risk.status === "rectifying" ? "rectification" : "investigation")).length;
   pushMessage(
     next,
     notifyIds,
@@ -577,7 +598,7 @@ export function syncTodosAfterAction(
     event,
     `${risk.id} ${event}`,
     `${risk.title} 当前状态已更新。下一步按当前节点办理。`,
-    `${event}|${risk.id}|${risk.status}|${businessDate}`,
+    `${event}|${risk.id}|${risk.status}|r${round}`,
     businessDate,
   );
   return next;
@@ -595,15 +616,16 @@ export function checkDueReminders(runtime: RuntimeState, risks: RiskCase[], user
         ? risk.tracking_next_date ?? risk.current_task_due_date
         : risk.current_task_due_date;
     if (!due) continue;
-    const ids = receivers(users, risk.owner_org_id);
+    const openTodo = next.todos.find((t) => t.riskId === risk.id && t.status === "open");
+    const ids = (openTodo?.assigneeUserId ? [openTodo.assigneeUserId] : openTodo?.candidateUserIds ?? receivers(users, risk.owner_org_id, risk)).filter((id) => userCanSee(id, risk));
     if (due === today) {
-      pushMessage(next, ids, risk.id, "due", `${risk.id} 今日到期`, `${risk.title} 当前节点今日到期，请办理。`, `due|${risk.id}|${due}`, today);
+      pushMessage(next, ids, risk.id, "due", `${risk.id} 今日到期`, `${risk.title} 当前节点今日到期，请办理。`, `due|${risk.id}|${due}|${risk.status}`, today);
     } else if (due < today) {
-      pushMessage(next, ids, risk.id, "overdue", `${risk.id} 已逾期`, `${risk.title} 当前节点已超过期限 ${due}。`, `overdue|${risk.id}|${due}|${today.slice(0, 7)}`, today);
+      pushMessage(next, ids, risk.id, "overdue", `${risk.id} 已逾期`, `${risk.title} 当前节点已超过期限 ${due}。`, `overdue|${risk.id}|${due}|${risk.status}|${today.slice(0, 7)}`, today);
     } else {
       const diff = Math.round((Date.parse(`${due}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000);
       if (diff <= upcoming) {
-        pushMessage(next, ids, risk.id, "upcoming", `${risk.id} 临期`, `${risk.title} 将于 ${due} 到期。`, `upcoming|${risk.id}|${due}`, today);
+        pushMessage(next, ids, risk.id, "upcoming", `${risk.id} 临期`, `${risk.title} 将于 ${due} 到期。`, `upcoming|${risk.id}|${due}|${risk.status}`, today);
       }
     }
   }
@@ -620,7 +642,7 @@ export function seedBaselineTodos(runtime: RuntimeState, risks: RiskCase[], user
   const next = cloneRuntime(runtime);
   for (const risk of risks) {
     if (["closed", "excluded"].includes(risk.status)) continue;
-    const candidates = receivers(users, risk.owner_org_id);
+    const candidates = receivers(users, risk.owner_org_id, risk);
     if (risk.status === "rectifying") {
       const rectifiers = users.filter((u) => u.status === "enabled" && (u.role_ids.includes("ROLE-UNIT") || u.id === "USER-A1")).map((u) => u.id);
       openTodo(next, risk, "rectification", rectifiers.length ? rectifiers : candidates, risk.rectification_plan?.due_date ?? risk.current_task_due_date, runtime.businessDate);

@@ -14,6 +14,7 @@ import {
   Tabs,
   Tag,
   inputClass,
+  selectClass,
   textareaClass,
 } from "@/components/ui";
 import {
@@ -205,12 +206,13 @@ function RiskCaseDrawerBody({
   onClose: () => void;
   sourceLabel?: string;
 }) {
-  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial, businessDate } = useDemoStore();
+  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial, businessDate, configUsers } = useDemoStore();
   const [tab, setTab] = useState("overview");
   const [pending, setPending] = useState<ActionOption | null>(null);
   const [note, setNote] = useState("");
   const [measure, setMeasure] = useState("");
   const [responsible, setResponsible] = useState("");
+  const [rectifierUserId, setRectifierUserId] = useState("USER-A1");
   const [due, setDue] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -299,7 +301,8 @@ function RiskCaseDrawerBody({
       actorUserId: user?.id,
       note: note.trim(),
       measure: measure.trim() || undefined,
-      responsible: responsible.trim() || undefined,
+      responsible: pending.kind === "confirm_rectification" ? (configUsers.find((u) => u.id === rectifierUserId)?.name ?? responsible.trim()) : (responsible.trim() || undefined),
+      assigneeUserId: pending.kind === "confirm_rectification" ? rectifierUserId : undefined,
       dueDate: due || null,
       nextDate: due || null,
       evidenceIds: risk.evidence_ids,
@@ -376,7 +379,8 @@ function RiskCaseDrawerBody({
                   setPending(o);
                   setNote("");
                   setMeasure(risk.rectification_plan?.measure ?? "");
-                  setResponsible(risk.rectification_plan?.responsible_display_name ?? actorName);
+                  setResponsible(risk.rectification_plan?.responsible_display_name ?? "三级单位A1经办人员");
+                  setRectifierUserId(risk.rectification_plan?.responsible_user_id ?? "USER-A1");
                   setDue(risk.rectification_plan?.due_date ?? risk.current_task_due_date ?? "");
                   setFormError(null);
                   setFlash(null);
@@ -462,12 +466,19 @@ function RiskCaseDrawerBody({
                   <Field label="整改措施" required>
                     <input className={inputClass} value={measure} onChange={(e) => setMeasure(e.target.value)} />
                   </Field>
-                  <Field label="责任人">
-                    <input
-                      className={inputClass}
-                      value={responsible}
-                      onChange={(e) => setResponsible(e.target.value)}
-                    />
+                  <Field label="整改责任人" required>
+                    <select
+                      className={selectClass}
+                      value={rectifierUserId}
+                      onChange={(e) => {
+                        setRectifierUserId(e.target.value);
+                        setResponsible(configUsers.find((u) => u.id === e.target.value)?.name ?? "");
+                      }}
+                    >
+                      {configUsers.filter((u) => u.status === "enabled" && (u.role_ids.includes("ROLE-UNIT") || u.role_ids.includes("ROLE-PROJECT") || u.id === "USER-A1")).map((u) => (
+                        <option key={u.id} value={u.id}>{u.name}</option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="有效整改期限" hint="留空表示期限待确认，将标为待人工核查。">
                     <input

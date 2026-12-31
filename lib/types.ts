@@ -325,6 +325,7 @@ export interface Exposure {
 export interface RectificationPlan {
   measure: string;
   responsible_display_name: string;
+  responsible_user_id?: string | null;
   due_date: string | null;
   progress_note?: string;
 }

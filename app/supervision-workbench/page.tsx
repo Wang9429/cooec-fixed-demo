@@ -106,7 +106,7 @@ export default function WorkbenchPage() {
       const todoIds = new Set((runtime.todos ?? []).filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? "")))).map((t) => t.riskId));
       return todoIds.has(r.id);
     }).length,
-    alerts: (runtime.alerts ?? []).length,
+    alerts: (runtime.alerts ?? []).filter((a) => base.some((r) => r.id === a.riskId) && a.firstTriggeredAt <= filters.asOf).length,
     pending: base.filter((r) => r.status === "pending_review" || r.status === "investigating").length,
     tracking: base.filter((r) => r.status === "tracking").length,
     rectifying: base.filter((r) => r.status === "rectifying").length,
