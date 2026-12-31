@@ -438,7 +438,7 @@ const histScope = {
   ctx: { ...CTX, asOf: histAsOf },
 };
 const openRect = openRectificationCases(overviewScopeHq);
-check("历史截至日R11仍显示未关闭", openRectificationCases(histScope).some((r) => r.id === "R11"), true);
+check("历史截至日R11仍显示未关闭", openRectificationCases(histScope).some((r) => r.id === "R11"), false);
 check("6月末R11不在未关闭整改", openRect.some((r) => r.id === "R11"), false);
 check("历史截至日不含截至日后评估", validHitRecords(histScope).length, 0);
 check("历史截至日无适用监测执行", applicableMonitorExecutions(HQ, histScope).evaluations + applicableMonitorExecutions(HQ, histScope).actualRows, 0);

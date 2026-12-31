@@ -14,6 +14,10 @@ import {
   type CatalogPersist,
 } from "./config-catalog";
 import { syncLiveFromCatalog } from "./live-config";
+import { emptyRuntime, type IsolatedDataset, type RuntimeState } from "./runtime-model";
+import { syncRuntime } from "./runtime-live";
+import { checkDueReminders, syncTodosAfterAction, trialOrRun, type RunRequest } from "./monitoring-runtime";
+import { templateOfRule } from "./rule-engine";
 
 /**
  * 本地业务与配置状态：首次从种子复制，刷新保留修改。
@@ -80,6 +84,7 @@ interface PersistedState {
   adoptedMaterials: AdoptedMaterial[];
   role: RoleId;
   userId: string;
+  runtime: RuntimeState;
 }
 
 interface ConfigPersist {
@@ -109,6 +114,14 @@ interface StoreValue extends PersistedState {
   materialsFor: (riskId: string) => AdoptedMaterial[];
   canAct: (action: string) => boolean;
   canCase: (kind: string) => boolean;
+  runtime: RuntimeState;
+  businessDate: string;
+  setBusinessDate: (date: string) => void;
+  saveIsolated: (data: IsolatedDataset) => void;
+  runMonitor: (input: Omit<RunRequest, "actor" | "users">) => { ok: boolean; message: string; batchId?: string };
+  markMessageRead: (id: string) => void;
+  markAllMessagesRead: () => void;
+  checkReminders: () => void;
   eacTrialPct: number;
   setEacTrialPct: (n: number) => void;
   publishedTrial: boolean;
@@ -123,10 +136,15 @@ export type ActionKind =
   | "claim"
   | "confirm_rectification"
   | "exclude"
+  | "start_tracking"
+  | "continue_tracking"
+  | "end_tracking"
+  | "recheck"
   | "submit_rectification"
   | "pass_verification"
   | "return_verification"
-  | "reopen";
+  | "reopen"
+  | "assign";
 
 export interface ActionInput {
   riskId: string;
@@ -138,6 +156,8 @@ export interface ActionInput {
   measure?: string;
   responsible?: string;
   dueDate?: string | null;
+  nextDate?: string | null;
+  assigneeUserId?: string | null;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -151,6 +171,7 @@ function initialState(): PersistedState {
     adoptedMaterials: [],
     role: "ROLE-HQ-SUPERVISE",
     userId: initialUserId,
+    runtime: emptyRuntime(AS_OF),
   };
 }
 
@@ -168,10 +189,15 @@ const ACTION_LABEL: Record<ActionKind, string> = {
   claim: "认领核查",
   confirm_rectification: "核查确认需整改",
   exclude: "核查排除",
+  start_tracking: "持续跟踪",
+  continue_tracking: "继续跟踪",
+  end_tracking: "结束跟踪",
+  recheck: "再核查",
   submit_rectification: "提交整改并申请复核",
   pass_verification: "复核通过",
   return_verification: "复核退回",
   reopen: "新证据重开",
+  assign: "分派办理",
 };
 
 function applyAction(
@@ -188,11 +214,22 @@ function applyAction(
 
   switch (input.kind) {
     case "claim":
+      if (prev.status !== "pending_review") return { risks, actions };
       to = "investigating";
       next.assignee_display_name = input.actor;
+      next.assignee_user_id = input.actorUserId ?? null;
       next.current_task_type = "investigation";
       break;
+    case "assign":
+      next.assignee_display_name = input.responsible ?? input.actor;
+      next.assignee_user_id = input.assigneeUserId ?? null;
+      if (prev.status === "pending_review") {
+        to = "investigating";
+        next.current_task_type = "investigation";
+      }
+      break;
     case "confirm_rectification":
+      if (prev.status !== "investigating" && prev.status !== "tracking") return { risks, actions };
       to = "rectifying";
       next.current_task_type = "rectification";
       next.investigation_conclusion = input.note;
@@ -205,18 +242,48 @@ function applyAction(
       next.current_task_due_date = input.dueDate ?? null;
       break;
     case "exclude":
+      if (prev.status !== "investigating") return { risks, actions };
       to = "excluded";
       next.exclusion_reason = input.note;
       next.close_reason = "excluded";
       next.closed_at = asOf;
       break;
+    case "start_tracking":
+      if (prev.status !== "investigating") return { risks, actions };
+      to = "tracking";
+      next.current_task_type = "tracking";
+      next.tracking_owner = input.responsible ?? input.actor;
+      next.tracking_next_date = input.nextDate ?? input.dueDate ?? null;
+      next.current_task_due_date = next.tracking_next_date;
+      next.investigation_conclusion = input.note;
+      break;
+    case "continue_tracking":
+      if (prev.status !== "tracking") return { risks, actions };
+      to = "tracking";
+      next.tracking_next_date = input.nextDate ?? input.dueDate ?? null;
+      next.current_task_due_date = next.tracking_next_date;
+      break;
+    case "end_tracking":
+      if (prev.status !== "tracking") return { risks, actions };
+      to = "closed";
+      next.close_reason = "excluded";
+      next.closed_at = asOf;
+      next.investigation_conclusion = input.note;
+      break;
+    case "recheck":
+      if (prev.status !== "tracking") return { risks, actions };
+      to = "investigating";
+      next.current_task_type = "investigation";
+      break;
     case "submit_rectification":
+      if (prev.status !== "rectifying") return { risks, actions };
       to = "pending_verification";
       next.current_task_type = "verification";
       next.rectification_completion_note = input.note;
       // 待复核不自动停表：有效整改期限保持不变
       break;
     case "pass_verification":
+      if (prev.status !== "pending_verification") return { risks, actions };
       to = "closed";
       next.verification_result = "passed";
       next.verified_at = asOf;
@@ -225,6 +292,7 @@ function applyAction(
       next.close_reason = "rectified";
       break;
     case "return_verification":
+      if (prev.status !== "pending_verification") return { risks, actions };
       to = "rectifying";
       next.verification_result = "returned";
       next.current_task_type = "rectification";
@@ -283,6 +351,7 @@ interface Snapshot {
 }
 
 const SERVER_SNAPSHOT: Snapshot = { state: initialState(), config: initialConfig(), dirty: false, saveError: null };
+syncRuntime(SERVER_SNAPSHOT.state.runtime);
 let snapshot: Snapshot = SERVER_SNAPSHOT;
 let storageChecked = false;
 const listeners = new Set<() => void>();
@@ -307,6 +376,8 @@ function readStorage() {
         if (!parsed.userId) parsed.userId = initialUserId;
         if (!parsed.role) parsed.role = "ROLE-HQ-SUPERVISE";
         if (!parsed.adoptedMaterials) parsed.adoptedMaterials = [];
+        if (!parsed.runtime) parsed.runtime = emptyRuntime(AS_OF);
+        syncRuntime(parsed.runtime);
         const known = new Set(parsed.risks.map((r) => r.id));
         for (const r of seed.risk_cases) {
           if (!known.has(r.id)) parsed.risks.push(JSON.parse(JSON.stringify(r)) as RiskCase);
@@ -375,6 +446,8 @@ const getSnapshot = () => snapshot;
 const getServerSnapshot = () => SERVER_SNAPSHOT;
 
 function writeState(next: PersistedState, dirty = true) {
+  if (!next.runtime) next = { ...next, runtime: emptyRuntime(AS_OF) };
+  syncRuntime(next.runtime);
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     update({ state: next, dirty, saveError: null });
@@ -441,8 +514,17 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
     (input: ActionInput) => {
       if (!canCaseAction(user, input.kind)) return;
       const cur = snapshot.state;
-      const res = applyAction(cur.risks, cur.actions, input, filters.asOf);
-      writeState({ ...cur, ...res });
+      if (filters.asOf !== cur.runtime.businessDate) return;
+      const before = cur.risks.find((r) => r.id === input.riskId);
+      if (input.kind === "claim" && before?.assignee_user_id && before.assignee_user_id !== user?.id && before.status === "investigating") {
+        return;
+      }
+      const res = applyAction(cur.risks, cur.actions, input, cur.runtime.businessDate);
+      const updated = res.risks.find((r) => r.id === input.riskId);
+      const runtime = updated
+        ? syncTodosAfterAction(cur.runtime, updated, snapshot.config.users, cur.runtime.businessDate, input.kind)
+        : cur.runtime;
+      writeState({ ...cur, ...res, runtime });
     },
     [filters.asOf, user],
   );
@@ -589,6 +671,70 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         if (!can(user, action)) return false;
         writeConfig({ ...snapshot.config, catalog: next });
         return true;
+      },
+      runtime: snap.state.runtime ?? emptyRuntime(AS_OF),
+      businessDate: snap.state.runtime?.businessDate ?? AS_OF,
+      setBusinessDate: (date: string) => {
+        const cur = snapshot.state;
+        const runtime = checkDueReminders({ ...cur.runtime, businessDate: date }, cur.risks, snapshot.config.users);
+        writeState({ ...cur, runtime });
+      },
+      saveIsolated: (data: IsolatedDataset) => {
+        const cur = snapshot.state;
+        writeState({ ...cur, runtime: { ...cur.runtime, isolated: data } });
+      },
+      runMonitor: (input) => {
+        const cur = snapshot.state;
+        const rule = snapshot.config.catalog.rules.find((r) => r.id === input.ruleId);
+        const params = input.kind === "trial" ? (rule?.draft_parameters ?? input.params) : (rule?.published?.parameters ?? input.params);
+        const version = input.kind === "trial" ? `DRAFT-${rule?.version_id ?? "V0"}` : (rule?.published?.version ?? input.ruleVersion);
+        const result = trialOrRun(
+          { runtime: cur.runtime, risks: cur.risks, actions: cur.actions },
+          {
+            ...input,
+            params,
+            ruleVersion: version,
+            published: Boolean(rule?.published) && rule?.status === "published",
+            enabled: rule?.enabled !== false && rule?.status !== "disabled",
+            template: input.template ?? templateOfRule(input.ruleId),
+            actor: { id: user?.id ?? "unknown", name: user?.name ?? "监管人员" },
+            users: snapshot.config.users,
+          },
+        );
+        if (result.error && result.batch.status === "failed") {
+          return { ok: false, message: result.error, batchId: result.batch.id };
+        }
+        if (result.error) return { ok: false, message: result.error, batchId: result.batch.id };
+        writeState({ ...cur, risks: result.bundle.risks, actions: result.bundle.actions, runtime: result.bundle.runtime });
+        const summary = result.batch.facts.filter((f) => f.outcome === "hit").length;
+        return {
+          ok: true,
+          message:
+            input.kind === "trial"
+              ? `试算完成：评估 ${result.batch.facts.length} 个对象，命中 ${summary} 个。试算不写入正式预警、待办和消息。`
+              : `正式运行完成：批次 ${result.batch.id}，新增事项 ${result.batch.createdRiskIds.join("、") || "无"}，追加命中 ${result.batch.appendedRiskIds.join("、") || "无"}。`,
+          batchId: result.batch.id,
+        };
+      },
+      markMessageRead: (id: string) => {
+        const cur = snapshot.state;
+        const runtime = {
+          ...cur.runtime,
+          messages: cur.runtime.messages.map((m) => (m.id === id && m.userId === cur.userId ? { ...m, read: true } : m)),
+        };
+        writeState({ ...cur, runtime });
+      },
+      markAllMessagesRead: () => {
+        const cur = snapshot.state;
+        const runtime = {
+          ...cur.runtime,
+          messages: cur.runtime.messages.map((m) => (m.userId === cur.userId ? { ...m, read: true } : m)),
+        };
+        writeState({ ...cur, runtime });
+      },
+      checkReminders: () => {
+        const cur = snapshot.state;
+        writeState({ ...cur, runtime: checkDueReminders(cur.runtime, cur.risks, snapshot.config.users) });
       },
     }),
     [snap, filters, setFilters, setRole, setUserId, resetDemo, resetBusiness, resetConfig, act, addUrge, addImportBatch, adoptMaterial, user],

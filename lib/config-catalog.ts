@@ -14,7 +14,6 @@ export const DOMAIN_OPTIONS: { id: DomainId; label: string }[] = [
   { id: "INTL", label: "国际化" },
   { id: "CASH", label: "资金" },
   { id: "RIGHTS", label: "产权" },
-  { id: "ENG", label: "工程" },
 ];
 
 export function omitRetiredSupervisionCatalog(catalog: CatalogPersist): CatalogPersist {
@@ -272,10 +271,33 @@ export function ruleRuntimeKind(r: CatalogRule, sub?: CatalogSubscenario | null)
   if (cap === "definition_only") return "definition_only";
   if (sub?.execution_mode === "professional_review_support") return "manual_review";
   if (r.id === config.rule_editor.new_rule_example.id) return "executable";
+  if (["FA-R20-01", "CASH-R05", "PTY-R01", "INT-R01"].includes(r.id)) return "executable";
+  if (typeof r.draft_parameters.attention_eac_ratio_gte === "number" || typeof r.published?.parameters.attention_eac_ratio_gte === "number") {
+    return "executable";
+  }
+  if (typeof r.draft_parameters.comparison_tolerance_pp === "number" || typeof r.published?.parameters.comparison_tolerance_pp === "number") {
+    return "executable";
+  }
   if (typeof r.draft_parameters.deviation_gt_pct === "number" || typeof r.published?.parameters.deviation_gt_pct === "number") {
     return "executable";
   }
   return "definition_only";
+}
+
+function ensureExecutableParams(rule: CatalogRule): CatalogRule {
+  const defaults: Record<string, ParamMap> = {
+    "FA-R20-01": { attention_eac_ratio_gte: 0.95, red_eac_ratio_gt: 1 },
+    "CASH-R05": { amount_tolerance_wan: 0 },
+    "PTY-R01": { comparison_tolerance_pp: 0.01, require_same_effective_date: 1 },
+    "INT-R01": { event_window_days: 90 },
+  };
+  const extra = defaults[rule.id];
+  if (!extra) return rule;
+  const draft = { ...extra, ...rule.draft_parameters };
+  const published = rule.published
+    ? { ...rule.published, parameters: { ...extra, ...rule.published.parameters } }
+    : rule.published;
+  return { ...rule, draft_parameters: draft, published, runtime_capability: "structured_executable" };
 }
 
 export const RULE_RUNTIME_LABEL: Record<RuleRuntimeKind, string> = {
@@ -331,7 +353,7 @@ export function extractCatalog(): CatalogPersist {
       effective_date: r.effective_from ?? SEED_AS_OF,
       parameters: params,
     };
-    return {
+    const seeded = {
       id: r.id,
       name: r.name,
       primary_subscenario_id: r.primary_subscenario_id ?? "",
@@ -343,6 +365,7 @@ export function extractCatalog(): CatalogPersist {
       published,
       versions: [published],
     };
+    return ensureExecutableParams(seeded);
   });
   if (!rules.some((r) => r.id === config.rule_editor.new_rule_example.id)) {
     rules.push(exampleRule());
@@ -473,12 +496,12 @@ export function hydrateCatalog(raw: unknown): CatalogPersist {
         rule.status === "draft"
           ? { ...rule, ...seedRule, draft_parameters: { ...(seedRule.draft_parameters ?? {}), ...(rule.draft_parameters ?? {}) } }
           : rule;
-      return {
+      return ensureExecutableParams({
         ...upgraded,
         draft_parameters: { ...(upgraded.draft_parameters ?? {}) },
         versions: Array.isArray(upgraded.versions) ? upgraded.versions : [],
         published: upgraded.published ?? null,
-      };
+      });
     }),
     indicators: fillIndicatorDefaults(mergeById(base.indicators, r.indicators), base.indicators),
     ai: {

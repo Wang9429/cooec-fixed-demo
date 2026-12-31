@@ -371,7 +371,10 @@ export default function ScenarioExecutionPanel({
     { kind: "rules", label: "命中规则数", value: hitRuleIds.length, unit: "条" },
     { kind: "units", label: "涉及单位数", value: involvedOrgIds.length, unit: "个" },
     { kind: "pending", label: "待核查事项", value: pendingIds.length, unit: "件" },
-    { kind: "open", label: "未关闭整改", value: summary.openRiskIds.length, unit: "件" },
+    { kind: "open", label: "未关闭整改", value: summary.openRiskIds.filter((id) => {
+      const r = asOfRisks.find((x) => x.id === id);
+      return r?.status === "rectifying" || r?.status === "pending_verification";
+    }).length, unit: "件" },
     { kind: "closed", label: "本期完成整改", value: summary.rectifiedClosedRiskIds.length, unit: "件" },
     { kind: "overdue", label: "逾期整改", value: summary.overdueRiskIds.length, unit: "件" },
   ];

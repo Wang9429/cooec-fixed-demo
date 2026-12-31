@@ -28,7 +28,13 @@ function encodeOrg(orgId: string, includeChildren: boolean) {
 export default function FilterBar({ className = "" }: { className?: string }) {
   const { filters, setFilters, user } = useDemoStore();
   const allowedOrgs = useMemo(() => authorizedOrgIds(user), [user]);
-  const orgOptions = seed.organizations.filter((o) => allowedOrgs.has(o.id));
+  const { runtime } = useDemoStore();
+  const orgOptions = [
+    ...seed.organizations.filter((o) => allowedOrgs.has(o.id)),
+    ...(runtime.isolated && allowedOrgs.has("ORG-HQ")
+      ? [{ id: "ORG-TEST", name: runtime.isolated.orgName, parent_id: "ORG-HQ", management_level: 2, node_type: "company", legal_entity_id: "LE-A" }]
+      : []),
+  ];
   const list = orgOptions.length ? orgOptions : seed.organizations;
   const currentOrg = allowedOrgs.has(filters.orgId) ? filters.orgId : list[0]?.id ?? filters.orgId;
   const currentPeriodId =

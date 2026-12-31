@@ -4,6 +4,7 @@ import type { CaseAction, DomainId, RiskCase, RiskStatus } from "./types";
 export const OPEN_STATUSES: RiskStatus[] = [
   "pending_review",
   "investigating",
+  "tracking",
   "rectifying",
   "pending_verification",
 ];
@@ -22,6 +23,7 @@ export const severityLabel: Record<string, string> = { red: "高风险", yellow:
 export const statusLabel: Record<RiskStatus, string> = {
   pending_review: "待核查",
   investigating: "核查中",
+  tracking: "持续跟踪",
   rectifying: "整改中",
   pending_verification: "待复核",
   excluded: "已排除",
@@ -30,9 +32,18 @@ export const statusLabel: Record<RiskStatus, string> = {
 
 export const taskTypeLabel: Record<string, string> = {
   investigation: "核查",
+  tracking: "跟踪",
   rectification: "整改",
   verification: "复核",
 };
+
+export function isPendingInvestigation(status: RiskStatus): boolean {
+  return status === "pending_review" || status === "investigating";
+}
+
+export function isTracking(status: RiskStatus): boolean {
+  return status === "tracking";
+}
 
 /** 该事项是否已进入整改责任范围（有有效整改期限）。 */
 export function rectificationDueDate(r: RiskCase): string | null | undefined {
@@ -214,7 +225,7 @@ export function riskMatches(r: RiskCase, f: RiskFilter): boolean {
   if (f.orgScope && !f.orgScope.has(r.owner_org_id)) return false;
   if (!f.domain) return true;
   const links = seed.risk_context_links.filter((l) => l.risk_id === r.id && l.domain === f.domain);
-  if (links.length === 0) return false;
+  if (links.length === 0) return r.domains.includes(f.domain);
   if (f.phaseId) {
     if (!links.some((l) => l.phase_ids.includes(f.phaseId as string))) return false;
   }

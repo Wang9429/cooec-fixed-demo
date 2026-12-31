@@ -184,7 +184,6 @@ export const NAV_ITEMS = [
   { id: "P40", label: "资金管理", route: "/funds", domain: "CASH" as DomainId },
   { id: "P50", label: "产权管理", route: "/property-rights", domain: "RIGHTS" as DomainId },
   { id: "P30", label: "国际化业务", route: "/international-business", domain: "INTL" as DomainId },
-  { id: "P60", label: "工程项目管理", route: "/engineering-projects", domain: "ENG" as DomainId },
 ];
 
 export const INVESTMENT_NAV_ID = "INV";

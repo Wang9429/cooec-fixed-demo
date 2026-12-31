@@ -257,7 +257,7 @@ export default function OverviewPage() {
             name="纳管项目数"
             value={projectRows.length}
             unit="个"
-            compare="投资项目与工程项目去重"
+            compare="投资项目与境外项目按统一标识去重，不含账户、付款、资产和法人"
             icon={<IconLayers size={20} />}
             scopeLabel={scopeLabel}
             onOpen={() => {

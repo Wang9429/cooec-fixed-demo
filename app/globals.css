@@ -6,19 +6,19 @@
   业务计算仍执行 V1.6；本文件只约束共用外观。
 */
 :root {
-  --nav-deep: #0b1f3a;
+  --nav-deep: #0d294a;
   --nav-text: #e7effa;
   --nav-icon: #b8c9e3;
   --nav-hover: #12345b;
   --nav-active: #164b8e;
   --nav-active-mark: #5c9cf2;
-  --brand: #1d5fd1;
+  --brand: #105fc0;
   --brand-strong: #17509f;
-  --page-bg: #f3f6fb;
+  --page-bg: #f3f6fa;
   --surface: #ffffff;
   --tint: #eaf1fd;
-  --text-main: #182b49;
-  --text-sub: #66768d;
+  --text-main: #132d49;
+  --text-sub: #566e87;
   --border: #e3eaf3;
   --card-shadow: 0 2px 10px rgba(17, 43, 77, 0.04);
 
@@ -155,8 +155,8 @@ details > summary::-webkit-details-marker {
 }
 
 .reg-sidebar {
-  flex: 0 0 248px;
-  width: 248px;
+  flex: 0 0 200px;
+  width: 200px;
   height: 100dvh;
   position: sticky;
   top: 0;
@@ -348,8 +348,8 @@ details > summary::-webkit-details-marker {
 
 .reg-kpis-domain {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
 }
 
 .reg-domains {

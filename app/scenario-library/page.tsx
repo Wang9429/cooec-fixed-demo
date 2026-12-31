@@ -6,10 +6,48 @@ import RiskCaseDrawer from "@/components/RiskCaseDrawer";
 import PageHeader from "@/components/PageHeader";
 import { Button, Card, DataTable, DescList, LinkButton, Modal, Tabs, Tag, inputClass, selectClass } from "@/components/ui";
 import { DOMAIN_META, SUPPLEMENTAL_SCENARIO_LABEL, catalog, coverageRows, phaseName, scenarioName, seed } from "@/lib/seed";
-import { isRetiredScenarioId, isRetiredSupervisionDomain, isRetiredSupervisionRuleId } from "@/lib/supervision-scope";
+import { isRetiredSupervisionDomain, isRetiredSupervisionRuleId } from "@/lib/supervision-scope";
 import { downloadCsv } from "@/lib/export";
 import { useDemoStore } from "@/lib/store";
-import type { CatalogIndicator, CatalogScenario, MonitoringRuleDefinition } from "@/lib/types";
+import type { CatalogIndicator, CatalogScenario } from "@/lib/types";
+import { RULE_RUNTIME_LABEL, ruleRuntimeKind, type CatalogRule } from "@/lib/config-catalog";
+
+function ScenarioFormationNote() {
+  const [open, setOpen] = useState(false);
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const rows = [
+    ["识别监管场景", "对照国资委46号令等监管要求，结合同业典型风险事件，识别各业务领域的监管场景。"],
+    ["拆解监管子场景", "围绕业务环节、涉及对象和风险表现，将监管场景拆解为可独立判断的具体风险事项。"],
+    ["筛选重点场景", "结合集团关注重点、业务相关性、现有管控效果、历史问题及风险影响，确定公司重点监管场景。"],
+    ["明确监测范围", "根据现有系统和数据条件，确定可纳入平台监测的事项，明确监测对象、取数口径和异常判定规则。"],
+  ];
+  return (
+    <div>
+      <button type="button" className="text-[12px] text-brand" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        场景形成说明
+      </button>
+      {open && (
+        <div className="mt-2 bg-surface border border-line rounded-[8px] px-4 py-3">
+          <p className="text-[13px] text-textmain mb-3">业务人员结合监管要求和公司实际，梳理、筛选监管场景，确认后在平台中配置。</p>
+          <ol className="space-y-2">
+            {rows.map(([title, text], i) => (
+              <li key={title} className="flex gap-3">
+                <span className="shrink-0 text-[12px] text-white bg-[#105FC0] rounded-[6px] px-2 py-1" style={{ width: `${148 - i * 12}px` }}>{title}</span>
+                <span className="text-[13px] text-textsub leading-5">{text}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * 场景规则库：投资子场景与监管指标保留附件工作表与行号，
@@ -17,7 +55,7 @@ import type { CatalogIndicator, CatalogScenario, MonitoringRuleDefinition } from
  */
 
 export default function ScenarioLibraryPage() {
-  const { canAct } = useDemoStore();
+  const { canAct, catalog: liveCatalog } = useDemoStore();
   const [tab, setTab] = useState("scenarios");
   const [q, setQ] = useState("");
   const [domainFilter, setDomainFilter] = useState("all");
@@ -64,10 +102,9 @@ export default function ScenarioLibraryPage() {
     [supplemental, domainFilter, adoptionFilter, q],
   );
 
-  const retiredScenarioIds = new Set(catalog.scenarios.filter((s) => isRetiredSupervisionDomain(s.domain)).map((s) => s.id));
-  const rules = seed.monitoring_rule_definitions.filter((r) => {
-    if (isRetiredSupervisionRuleId(r.id)) return false;
-    if (r.scenario_ids.length > 0 && r.scenario_ids.every((id) => retiredScenarioIds.has(id) || isRetiredScenarioId(id))) return false;
+  const rules = liveCatalog.rules.filter((r) => {
+    const sub = liveCatalog.subscenarios.find((s) => s.id === r.primary_subscenario_id);
+    if (sub && isRetiredSupervisionDomain(sub.domain)) return false;
     return true;
   });
   const indicators = catalog.indicators.filter((i) => !isRetiredSupervisionDomain(i.domain));
@@ -85,11 +122,11 @@ export default function ScenarioLibraryPage() {
           场景目录版本 {catalog.version}｜{catalog.document_date}
         </Tag>
       </PageHeader>
+      <ScenarioFormationNote />
 
       <Tabs
         tabs={[
-          { id: "scenarios", label: `投资子场景（${scenarioTotal}）` },
-          { id: "supplemental", label: `补充监管场景（${supplementalTotal}）` },
+          { id: "scenarios", label: `监管场景（${scenarioTotal + supplementalTotal}）` },
           { id: "indicators", label: `监管指标（${indicators.length}）` },
           { id: "rules", label: `监测规则（${rules.length}）` },
           { id: "params", label: "规则参数与边界" },
@@ -211,7 +248,7 @@ export default function ScenarioLibraryPage() {
         </Card>
       )}
 
-      {tab === "supplemental" && (
+      {(tab === "supplemental" || tab === "scenarios") && (
         <Card title="补充监管场景">
           <DataTable
             rows={suppRows}
@@ -299,7 +336,7 @@ export default function ScenarioLibraryPage() {
 
       {tab === "rules" && (
         <Card title="监测规则定义">
-          <DataTable<MonitoringRuleDefinition>
+          <DataTable<CatalogRule>
             rows={rules}
             rowKey={(r) => r.id}
             pageSize={10}
@@ -309,47 +346,36 @@ export default function ScenarioLibraryPage() {
               { key: "name", title: "规则名称", minWidth: "200px", render: (r) => r.name },
               {
                 key: "formula",
-                title: "通用计算式",
-                render: (r) => <span className="text-[13px] text-textsub">{r.generic_formula}</span>,
+                title: "判断逻辑",
+                render: (r) => <span className="text-[13px] text-textsub">{r.condition_description || "见规则详情"}</span>,
               },
               {
-                key: "example",
-                title: "计算示例",
-                render: (r) => <span className="text-[13px] text-textsub">{r.example_formula}</span>,
+                key: "ver",
+                title: "版本",
+                width: "90px",
+                render: (r) => r.published?.version ?? "未发布",
               },
               {
                 key: "scenes",
                 title: "关联场景",
                 width: "150px",
                 render: (r) => (
-                  <span className="flex flex-wrap gap-1">
-                    {r.scenario_ids
-                      .filter((s) => !retiredScenarioIds.has(s) && !isRetiredScenarioId(s))
-                      .map((s) => (
-                      <button key={s} className="num text-brand hover:underline" onClick={() => setScenarioId(s)}>
-                        {s}
-                      </button>
-                    ))}
-                  </span>
+                  <button className="num text-brand hover:underline" onClick={() => setScenarioId(r.primary_subscenario_id)}>
+                    {r.primary_subscenario_id}
+                  </button>
                 ),
               },
               {
-                key: "missing",
-                title: "数据缺失处理",
-                width: "200px",
-                render: (r) => <span className="text-[12px] text-textsub">{r.data_missing_behavior}</span>,
+                key: "run",
+                title: "运行能力",
+                width: "120px",
+                render: (r) => RULE_RUNTIME_LABEL[ruleRuntimeKind(r, liveCatalog.subscenarios.find((s) => s.id === r.primary_subscenario_id))],
               },
               {
-                key: "source",
-                title: "规则来源",
-                width: "170px",
-                render: (r) => <Tag tone={r.rule_source.includes("补充") ? "amber" : "neutral"}>{r.rule_source}</Tag>,
-              },
-              {
-                key: "active",
-                title: "当前启用",
-                width: "100px",
-                render: (r) => (r.active_demo ? <Tag tone="green">已启用</Tag> : <Tag tone="neutral">未启用</Tag>),
+                key: "en",
+                title: "启用",
+                width: "70px",
+                render: (r) => (r.enabled ? "是" : "否"),
               },
             ]}
           />

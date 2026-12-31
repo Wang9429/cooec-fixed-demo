@@ -7,11 +7,11 @@ import { DOMAIN_META, INVESTMENT_NAV_ID, NAV_ITEMS, isInvestmentPath } from "@/l
 import { can, canDomain, config, riskVisible } from "@/lib/config";
 import { useDemoStore } from "@/lib/store";
 import { Modal } from "@/components/ui";
-import { isOpen } from "@/lib/risks";
+import MessageBell from "@/components/MessageBell";
+import RiskCaseDrawer from "@/components/RiskCaseDrawer";
 import AiPanel, { AiToolbarButton, AiUiProvider } from "@/components/AiPanel";
 import FilterBar from "@/components/FilterBar";
 import {
-  IconBell,
   IconBrandMark,
   IconDoc,
   IconGear,
@@ -27,7 +27,6 @@ const PAGE_OWNS_FILTER = [
   "/international-business",
   "/funds",
   "/property-rights",
-  "/engineering-projects",
   "/supervision-workbench",
 ];
 
@@ -51,11 +50,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const { dirty, saveError, user, setUserId, configUsers, risks } = useDemoStore();
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
+  const [messageRiskId, setMessageRiskId] = useState<string | null>(null);
+  const { runtime } = useDemoStore();
 
-  const pendingCount = useMemo(
-    () => risks.filter((r) => isOpen(r) && riskVisible(user, r)).length,
-    [risks, user],
-  );
+  const pendingCount = useMemo(() => {
+    const todos = runtime.todos ?? [];
+    const mine = todos.filter(
+      (t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))),
+    );
+    if (mine.length) return mine.length;
+    return risks.filter((r) => riskVisible(user, r) && ["pending_review", "investigating", "tracking", "rectifying", "pending_verification"].includes(r.status) && (!r.assignee_user_id || r.assignee_user_id === user?.id)).length;
+  }, [risks, user, runtime.todos]);
   const canInvestment = canDomain(user, "FA");
   const navItems = useMemo(
     () =>
@@ -146,18 +151,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             >
               场景规则库
             </Link>
-            <Link
-              href="/supervision-workbench"
-              className="relative inline-flex items-center justify-center h-9 w-9 rounded-[8px] border border-line text-textsub hover:bg-tint hover:text-brand"
-              aria-label={`待办 ${pendingCount} 件`}
-            >
-              <IconBell size={18} />
-              {pendingCount > 0 && (
-                <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand text-white text-[11px] flex items-center justify-center">
-                  {pendingCount}
-                </span>
-              )}
-            </Link>
+            <MessageBell onOpenRisk={setMessageRiskId} />
             <button
               type="button"
               className="h-9 px-3 rounded-[8px] border border-line text-[13px] text-textmain hover:bg-tint"
@@ -237,6 +231,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <AiPanel key={user?.id ?? "anon"} />
+      <RiskCaseDrawer riskId={messageRiskId} onClose={() => setMessageRiskId(null)} />
 
       <Modal open={noticeOpen} onClose={() => setNoticeOpen(false)} title="数据说明" width={640}>
         <p className="text-[14px] leading-6 text-textmain">{config.data_notice.text}</p>

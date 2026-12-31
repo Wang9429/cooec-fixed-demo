@@ -23,7 +23,7 @@ import {
 } from "./supervision-scope";
 import type { CaseAction, DomainId, Organization, RiskCase, RuleEvaluation } from "./types";
 
-export const OVERVIEW_DOMAIN_ORDER: DomainId[] = ["FA", "CASH", "RIGHTS", "INTL", "ENG"];
+export const OVERVIEW_DOMAIN_ORDER: DomainId[] = ["FA", "CASH", "RIGHTS", "INTL"];
 
 export type OrgMonitorStatus =
   | "no_business"
@@ -128,6 +128,7 @@ export function inScopeProjects(
     );
   }
   for (const p of seed.engineering_projects) {
+    if (p.country === "中国") continue;
     push(
       {
         id: p.id,
@@ -669,7 +670,7 @@ export function hitObjectsByType(hits: HitRecord[]): { type: string; objects: Hi
 
 /** @deprecated 旧口径，仅供对照脚本识别已替换。 */
 export function openHighRiskCases(risks: RiskCase[], orgIds: Set<string>): RiskCase[] {
-  return risks.filter((r) => ["pending_review", "investigating", "rectifying", "pending_verification"].includes(r.status) && r.severity === "red" && orgIds.has(r.owner_org_id));
+  return risks.filter((r) => ["pending_review", "investigating", "tracking", "rectifying", "pending_verification"].includes(r.status) && r.severity === "red" && orgIds.has(r.owner_org_id));
 }
 
 export function overdueHighRiskCases(risks: RiskCase[], orgIds: Set<string>, asOf: string): RiskCase[] {

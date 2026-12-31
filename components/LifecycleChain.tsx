@@ -35,8 +35,8 @@ export default function LifecycleChain({
           全部环节
         </button>
       </div>
-      <div className="overflow-x-auto pb-1" role="tablist" aria-label="投资管理业务阶段">
-        <div className="flex items-stretch min-w-max">
+      <div role="tablist" aria-label="投资管理业务阶段">
+        <div className="grid grid-cols-4 xl:grid-cols-8 gap-2">
           {items.map((item, index) => {
             const selected = value === item.id;
             const countTone =
@@ -46,22 +46,16 @@ export default function LifecycleChain({
                   ? "var(--risk-red-fg)"
                   : "var(--risk-amber-fg)";
             return (
-              <div key={item.id} className="flex items-center">
-                {index > 0 && (
-                  <span className="w-8 shrink-0 flex items-center text-[#8EADD4]" aria-hidden>
-                    <span className="h-px flex-1 bg-current" />
-                    <span className="text-[16px] leading-none -ml-0.5">›</span>
-                  </span>
-                )}
+              <div key={item.id} className="min-w-0">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={selected}
                   data-testid={`lifecycle-node-${item.id}`}
                   onClick={() => onChange(item.id)}
-                  title={`${item.name}｜未关闭事项 ${item.openCount} 件`}
-                  className={`w-[128px] shrink-0 h-[76px] rounded-[8px] border px-2.5 text-left transition-colors duration-150 ${
-                    selected ? "border-brand bg-tint shadow-[inset_0_0_0_1px_var(--brand)]" : "border-line bg-white hover:bg-tint"
+                  title={`${item.name}｜未关闭监管事项 ${item.openCount} 件`}
+                  className={`w-full min-h-[76px] rounded-[8px] border px-2.5 py-2 text-left transition-colors duration-150 ${
+                    selected ? "border-brand bg-tint shadow-[inset_0_0_0_1px_var(--brand)]" : item.openCount > 0 ? "border-[#F0D7A8] bg-white hover:bg-tint" : "border-line bg-white hover:bg-tint"
                   }`}
                 >
                   <span className="flex items-center gap-1.5">
@@ -77,7 +71,7 @@ export default function LifecycleChain({
                     </span>
                   </span>
                   <span className="block text-[12px] leading-[18px] mt-1.5 pl-6 whitespace-nowrap">
-                    <span className="text-textsub">未关闭 </span>
+                    <span className="text-textsub">未关闭监管事项 </span>
                     <span className="num font-semibold" style={{ color: countTone }}>
                       {item.openCount}
                     </span>

@@ -58,6 +58,11 @@ const ACTION_LABEL: Record<string, string> = {
   claim: "认领核查",
   confirm_rectification: "核查确认需整改",
   exclude: "核查排除",
+  start_tracking: "持续跟踪",
+  continue_tracking: "继续跟踪",
+  end_tracking: "结束跟踪",
+  recheck: "再核查",
+  assign: "分派办理",
   submit_rectification: "提交整改并申请复核",
   pass_verification: "复核通过",
   return_verification: "复核退回",
@@ -109,8 +114,16 @@ function optionsFor(r: RiskCase): ActionOption[] {
               needsMeasure: true,
               hint: "确认属实后进入整改中，需要填写整改措施、责任人与期限。",
             },
+            { kind: "start_tracking", label: "持续跟踪", hint: "填写原因、已有措施、跟踪人及下次核查日。跟踪中不计待核查，也不计整改完成。" },
             { kind: "exclude", label: "核查排除", hint: "确认为误报或有有效例外，事项关闭并记录排除原因，不计入未关闭数。" },
           ];
+    case "tracking":
+      return [
+        { kind: "recheck", label: "再核查", primary: true, hint: "回到核查中，继续核对最新情况。" },
+        { kind: "continue_tracking", label: "继续跟踪", hint: "更新下次核查日并保留跟踪记录。" },
+        { kind: "confirm_rectification", label: "确认需整改", needsMeasure: true, hint: "确认需整改后进入整改中，开始计入未关闭整改。" },
+        { kind: "end_tracking", label: "结束跟踪", hint: "风险解除须记录依据。跟踪结束不计为完成整改。" },
+      ];
     case "rectifying":
       return [
         {

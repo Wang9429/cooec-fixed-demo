@@ -7,6 +7,7 @@ export type DomainId = "FA" | "EQ" | "INTL" | "CASH" | "RIGHTS" | "ENG";
 export type RiskStatus =
   | "pending_review"
   | "investigating"
+  | "tracking"
   | "rectifying"
   | "pending_verification"
   | "excluded"
@@ -346,7 +347,15 @@ export interface RiskCase {
   data_nature: string;
   responsible_role: string;
   assignee_display_name: string | null;
-  current_task_type: "investigation" | "rectification" | "verification";
+  current_task_type: "investigation" | "tracking" | "rectification" | "verification";
+  tracking_next_date?: string | null;
+  tracking_owner?: string | null;
+  assignee_user_id?: string | null;
+  rule_version?: string | null;
+  alert_id?: string | null;
+  source_kind?: "auto" | "manual";
+  hit_fingerprint?: string | null;
+  previous_risk_id?: string | null;
   rectification_plan?: RectificationPlan;
   exclusion_reason?: string;
   /** 以下为本地演示办理写入字段 */
@@ -469,7 +478,7 @@ export interface RuleEvaluation {
   period_end: string;
   window_start: string;
   window_end: string;
-  result: "hit" | "clear";
+  result: "hit" | "clear" | "insufficient" | "not_applicable" | "failed";
   rule_version: string;
   inputs: Record<string, unknown>;
   formula: string;

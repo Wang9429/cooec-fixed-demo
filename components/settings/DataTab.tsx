@@ -9,6 +9,7 @@ import {
 } from "@/lib/config-catalog";
 import { useDemoStore } from "@/lib/store";
 import { ActionCell, FormDrawer, SaveBar, denyTitle, fieldClass } from "./shared";
+import MonitorOps from "./MonitorOps";
 
 const SAMPLE_ROWS = [
   { row: 2, objectId: "FA-P001", period: "2026-06", value: "51", unit: "%", basis: "DEMO-PLAN-V1.2", valid: true, error: "" },
@@ -74,6 +75,7 @@ export default function DataTab() {
   return (
     <div className="space-y-3">
       {flash && <p className="text-[13px] text-textsub">{flash}</p>}
+      <MonitorOps />
       <Card
         title="数据源配置"
         right={

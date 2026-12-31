@@ -29,15 +29,19 @@ import type { DomainId, RiskCase } from "@/lib/types";
  */
 
 const VIEWS = [
+  { id: "mine", label: "我的待办" },
+  { id: "alerts", label: "预警记录" },
   { id: "pending", label: "待核查" },
+  { id: "tracking", label: "持续跟踪" },
   { id: "rectifying", label: "整改跟踪" },
   { id: "verification", label: "待复核" },
   { id: "done", label: "已办事项" },
+  { id: "all", label: "全部授权事项" },
 ];
 
 export default function WorkbenchPage() {
-  const { risks, actions, filters, user, urges, canAct } = useDemoStore();
-  const [view, setView] = useState("pending");
+  const { risks, actions, filters, user, urges, canAct, runtime } = useDemoStore();
+  const [view, setView] = useState("mine");
   const [domain, setDomain] = useState<DomainId | "all">("all");
   const [severity, setSeverity] = useState<"all" | "red" | "yellow">("all");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
@@ -52,23 +56,37 @@ export default function WorkbenchPage() {
   const base = useMemo(
     () =>
       snapshotRisksAtAsOf(risks, filters.asOf, actions).filter(
-        (r) => orgIds.has(r.owner_org_id) && riskVisible(user, r) && caseRemainsInSupervisionScope(r),
+        (r) => (orgIds.has(r.owner_org_id) || r.owner_org_id === "ORG-TEST") && riskVisible(user, r) && caseRemainsInSupervisionScope(r),
       ),
     [risks, actions, filters.asOf, orgIds, user],
   );
 
   const byView = useMemo(() => {
     switch (view) {
+      case "mine": {
+        const todoIds = new Set(
+          (runtime.todos ?? [])
+            .filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))))
+            .map((t) => t.riskId),
+        );
+        return base.filter((r) => todoIds.has(r.id) || (!r.assignee_user_id && ["pending_review", "investigating", "rectifying", "pending_verification", "tracking"].includes(r.status)));
+      }
+      case "alerts":
+        return base.filter((r) => (runtime.alerts ?? []).some((a) => a.riskId === r.id) || r.source_kind === "auto" || Boolean(r.rule_id));
       case "pending":
         return base.filter((r) => r.status === "pending_review" || r.status === "investigating");
+      case "tracking":
+        return base.filter((r) => r.status === "tracking");
       case "rectifying":
         return base.filter((r) => r.status === "rectifying");
       case "verification":
         return base.filter((r) => r.status === "pending_verification");
+      case "all":
+        return base;
       default:
         return base.filter((r) => r.status === "closed" || r.status === "excluded");
     }
-  }, [base, view]);
+  }, [base, view, runtime.todos, runtime.alerts, user?.id]);
 
   const rows = useMemo(
     () =>
@@ -84,10 +102,17 @@ export default function WorkbenchPage() {
   );
 
   const counts = {
+    mine: base.filter((r) => {
+      const todoIds = new Set((runtime.todos ?? []).filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? "")))).map((t) => t.riskId));
+      return todoIds.has(r.id);
+    }).length,
+    alerts: (runtime.alerts ?? []).length,
     pending: base.filter((r) => r.status === "pending_review" || r.status === "investigating").length,
+    tracking: base.filter((r) => r.status === "tracking").length,
     rectifying: base.filter((r) => r.status === "rectifying").length,
     verification: base.filter((r) => r.status === "pending_verification").length,
     done: base.filter((r) => r.status === "closed" || r.status === "excluded").length,
+    all: base.length,
   };
 
   return (
