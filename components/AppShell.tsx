@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React, { useMemo, useState } from "react";
 import { DOMAIN_META, INVESTMENT_NAV_ID, NAV_ITEMS, isInvestmentPath } from "@/lib/seed";
-import { can, canDomain, config, riskVisible } from "@/lib/config";
+import { can, canDomain, config } from "@/lib/config";
 import { useDemoStore } from "@/lib/store";
 import { Modal } from "@/components/ui";
 import MessageBell from "@/components/MessageBell";
@@ -47,7 +47,7 @@ function breadcrumb(pathname: string): { parent: string; current: string } {
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { dirty, saveError, user, setUserId, configUsers, risks } = useDemoStore();
+  const { dirty, saveError, user, setUserId, configUsers } = useDemoStore();
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const [messageRiskId, setMessageRiskId] = useState<string | null>(null);
@@ -55,12 +55,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
   const pendingCount = useMemo(() => {
     const todos = runtime.todos ?? [];
-    const mine = todos.filter(
+    return todos.filter(
       (t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))),
-    );
-    if (mine.length) return mine.length;
-    return risks.filter((r) => riskVisible(user, r) && ["pending_review", "investigating", "tracking", "rectifying", "pending_verification"].includes(r.status) && (!r.assignee_user_id || r.assignee_user_id === user?.id)).length;
-  }, [risks, user, runtime.todos]);
+    ).length;
+  }, [user, runtime.todos]);
   const canInvestment = canDomain(user, "FA");
   const navItems = useMemo(
     () =>
@@ -88,22 +86,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <ul className="reg-nav">
-          {navItems.map((item) => {
+          {navItems.map((item, index) => {
             const active = item.id === INVESTMENT_NAV_ID ? isInvestmentPath(pathname) : routeActive(pathname, item.route);
             const href = item.id === INVESTMENT_NAV_ID ? DOMAIN_META.FA.route : item.route;
             const Icon = NAV_ICONS[item.id] ?? NAV_ICONS.P00;
             return (
-              <li key={item.id}>
-                <Link
-                  href={href}
-                  className="reg-nav-link"
-                  aria-current={active ? "page" : undefined}
-                  data-testid={item.id === INVESTMENT_NAV_ID ? "nav-investment" : `nav-${item.id}`}
-                >
-                  <Icon size={18} />
-                  <span className="reg-nav-label" title={item.label}>{item.label}</span>
-                </Link>
-              </li>
+              <React.Fragment key={item.id}>
+                {index === 1 && <li className="reg-nav-group">专项领域</li>}
+                <li>
+                  <Link
+                    href={href}
+                    className="reg-nav-link"
+                    aria-current={active ? "page" : undefined}
+                    data-testid={item.id === INVESTMENT_NAV_ID ? "nav-investment" : `nav-${item.id}`}
+                  >
+                    <Icon size={18} />
+                    <span className="reg-nav-label" title={item.label}>{item.label}</span>
+                  </Link>
+                </li>
+              </React.Fragment>
             );
           })}
         </ul>
@@ -152,13 +153,6 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               场景规则库
             </Link>
             <MessageBell onOpenRisk={setMessageRiskId} />
-            <button
-              type="button"
-              className="h-9 px-3 rounded-[8px] border border-line text-[13px] text-textmain hover:bg-tint"
-              onClick={() => setNoticeOpen(true)}
-            >
-              {config.data_notice.entry_label}
-            </button>
             <AiToolbarButton />
             <div className="relative">
               <button

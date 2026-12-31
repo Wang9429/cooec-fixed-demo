@@ -22,57 +22,6 @@ function monitorTag(stats: OrgNodeStats) {
   return <Tag tone="neutral">{stats.monitorLabel}</Tag>;
 }
 
-function OrgNodeCard({
-  stats,
-  selected,
-  onSelectUnit,
-  onOpenProjects,
-  onOpenRules,
-  onOpenRectification,
-  onOpenRelated,
-}: {
-  stats: OrgNodeStats;
-  selected: boolean;
-  onSelectUnit: () => void;
-  onOpenProjects: () => void;
-  onOpenRules: () => void;
-  onOpenRectification: () => void;
-  onOpenRelated: () => void;
-}) {
-  return (
-    <div className={`reg-org-node ${selected ? "is-selected" : ""}`}>
-      <div className="reg-org-node-head">
-        <button type="button" className="reg-org-node-name" onClick={onSelectUnit}>
-          {stats.name}
-        </button>
-        <span className="text-[12px] text-textsub whitespace-nowrap">{stats.unitType}</span>
-      </div>
-      <div className="reg-org-node-meta">
-        <button type="button" className="reg-org-stat" onClick={onOpenProjects}>
-          纳管项目 <span className="num">{stats.projectCount}</span>
-        </button>
-        <button type="button" className="reg-org-stat" onClick={onOpenRules}>
-          命中规则 <span className="num">{stats.hitRuleDisplay}</span>
-        </button>
-        <button type="button" className="reg-org-stat" onClick={onOpenRectification}>
-          未关闭整改 <span className="num">{stats.openRectificationCount}</span>
-        </button>
-      </div>
-      <div className="reg-org-node-tags">{monitorTag(stats)}</div>
-      <div className="reg-org-node-actions">
-        {stats.hasChildren && (
-          <button type="button" className="reg-org-expand" onClick={onSelectUnit}>
-            查看下级
-          </button>
-        )}
-        <button type="button" className="reg-org-expand" onClick={onOpenRelated}>
-          查看关联对象
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export default function OrgPanorama({
   selectedOrgId,
   authorizedOrgIds,
@@ -106,6 +55,27 @@ export default function OrgPanorama({
   const q = query.trim();
   const visibleChildren = children.filter((unit) => !q || unit.name.includes(q) || unit.id.includes(q));
   const currentVisible = !q || currentStats.name.includes(q) || currentStats.orgId.includes(q);
+
+  const rows: { stats: OrgNodeStats; selected: boolean; orgIds: Set<string>; includeChildren: boolean }[] = [];
+  if (currentVisible) {
+    rows.push({
+      stats: currentStats,
+      selected: true,
+      orgIds: scope.orgIds,
+      includeChildren: scope.orgIds.size > 1,
+    });
+  }
+  if (!collapsed) {
+    for (const unit of visibleChildren) {
+      const childOrgs = authorizedDescendantOrgIds(unit.id, authorizedOrgIds);
+      rows.push({
+        stats: orgNodeStats(unit.id, scope),
+        selected: false,
+        orgIds: childOrgs,
+        includeChildren: childOrgs.size > 1,
+      });
+    }
+  }
 
   return (
     <div className="reg-org-panorama">
@@ -152,40 +122,54 @@ export default function OrgPanorama({
         )}
       </div>
 
-      {currentVisible && (
-        <OrgNodeCard
-          stats={currentStats}
-          selected
-          onSelectUnit={() => onSelect(focusId)}
-          onOpenProjects={() => onOpenProjects(scope.orgIds, { orgId: focusId, includeChildren: scope.orgIds.size > 1 })}
-          onOpenRules={() => onOpenRules(scope.orgIds)}
-          onOpenRectification={() => onOpenRectification(scope.orgIds)}
-          onOpenRelated={() => onOpenRelated(scope.orgIds)}
-        />
-      )}
-
-      {!collapsed && visibleChildren.length > 0 && (
-        <div className="reg-org-children">
-          {visibleChildren.map((unit) => {
-            const stats = orgNodeStats(unit.id, scope);
-            const childOrgs = authorizedDescendantOrgIds(unit.id, authorizedOrgIds);
-            return (
-              <OrgNodeCard
-                key={unit.id}
-                stats={stats}
-                selected={false}
-                onSelectUnit={() => onSelect(unit.id)}
-                onOpenProjects={() =>
-                  onOpenProjects(childOrgs, { orgId: unit.id, includeChildren: childOrgs.size > 1 })
-                }
-                onOpenRules={() => onOpenRules(childOrgs)}
-                onOpenRectification={() => onOpenRectification(childOrgs)}
-                onOpenRelated={() => onOpenRelated(childOrgs)}
-              />
-            );
-          })}
-        </div>
-      )}
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]">
+          <thead className="bg-[#f7faff] text-textsub">
+            <tr>
+              <th className="text-left font-medium px-3 py-2">单位</th>
+              <th className="text-left font-medium px-3 py-2">层级</th>
+              <th className="text-right font-medium px-3 py-2">纳管项目</th>
+              <th className="text-right font-medium px-3 py-2">命中规则</th>
+              <th className="text-right font-medium px-3 py-2">未关闭整改</th>
+              <th className="text-left font-medium px-3 py-2">监测状态</th>
+              <th className="text-left font-medium px-3 py-2">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.stats.orgId} className={`border-t border-line ${row.selected ? "bg-[#fcfdff]" : ""}`}>
+                <td className="px-3 py-2">
+                  <button type="button" className="text-brand hover:underline" onClick={() => onSelect(row.stats.orgId)}>
+                    {row.stats.name}
+                  </button>
+                </td>
+                <td className="px-3 py-2 text-textsub">{row.stats.unitType}{row.includeChildren ? "（含下级）" : "（本级）"}</td>
+                <td className="px-3 py-2 text-right">
+                  <button type="button" className="num text-brand" onClick={() => onOpenProjects(row.orgIds, { orgId: row.stats.orgId, includeChildren: row.includeChildren })}>
+                    {row.stats.projectCount}
+                  </button>
+                </td>
+                <td className="px-3 py-2 text-right">
+                  <button type="button" className="num text-brand" onClick={() => onOpenRules(row.orgIds)}>
+                    {row.stats.hitRuleDisplay}
+                  </button>
+                </td>
+                <td className="px-3 py-2 text-right">
+                  <button type="button" className="num text-brand" onClick={() => onOpenRectification(row.orgIds)}>
+                    {row.stats.openRectificationCount}
+                  </button>
+                </td>
+                <td className="px-3 py-2">{monitorTag(row.stats)}</td>
+                <td className="px-3 py-2">
+                  <button type="button" className="text-brand hover:underline" onClick={() => onOpenRelated(row.orgIds)}>
+                    查看关联对象
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       {q && !currentVisible && visibleChildren.length === 0 && (
         <p className="text-[13px] text-textsub">没有匹配的单位。</p>

@@ -115,6 +115,12 @@ export function templateOfRule(ruleId: string, explicit?: string | null): RuleTe
   return EXECUTABLE_RULE_TEMPLATES[ruleId] ?? null;
 }
 
+export function templateFromParams(params?: { executable_template?: string | number } | Record<string, unknown> | null): RuleTemplateId | null {
+  const raw = params?.executable_template;
+  if (typeof raw === "string" && raw in TEMPLATE_DEFAULTS) return raw as RuleTemplateId;
+  return null;
+}
+
 export function mergeParams(template: RuleTemplateId, raw?: EngineParams | null): EngineParams {
   return { ...TEMPLATE_DEFAULTS[template], ...(raw ?? {}) };
 }

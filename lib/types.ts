@@ -360,7 +360,7 @@ export interface RiskCase {
   exclusion_reason?: string;
   /** 以下为本地演示办理写入字段 */
   closed_at?: string | null;
-  close_reason?: "rectified" | "excluded" | null;
+  close_reason?: "rectified" | "excluded" | "tracking_ended" | null;
   verified_at?: string | null;
   verified_closed_at?: string | null;
   verification_result?: "passed" | "returned" | null;

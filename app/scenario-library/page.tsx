@@ -29,7 +29,14 @@ function ScenarioFormationNote() {
   ];
   return (
     <div>
-      <button type="button" className="text-[12px] text-brand" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+      <button
+        type="button"
+        className="inline-flex items-center gap-1 text-[12px] text-brand"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="场景形成说明"
+      >
+        <span aria-hidden>ⓘ</span>
         场景形成说明
       </button>
       {open && (
@@ -55,7 +62,7 @@ function ScenarioFormationNote() {
  */
 
 export default function ScenarioLibraryPage() {
-  const { canAct, catalog: liveCatalog } = useDemoStore();
+  const { canAct, catalog: liveCatalog, runtime } = useDemoStore();
   const [tab, setTab] = useState("scenarios");
   const [q, setQ] = useState("");
   const [domainFilter, setDomainFilter] = useState("all");
@@ -64,6 +71,8 @@ export default function ScenarioLibraryPage() {
   const [sourceOpen, setSourceOpen] = useState(false);
   const [riskId, setRiskId] = useState<string | null>(null);
   const [indicatorSource, setIndicatorSource] = useState<CatalogIndicator | null>(null);
+  const [viewMode, setViewMode] = useState<"list" | "graph">("list");
+  const [graphFocus, setGraphFocus] = useState<string | null>(null);
 
   const openScenario = (id: string, withSource = false) => {
     setSourceOpen(withSource);
@@ -117,12 +126,18 @@ export default function ScenarioLibraryPage() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="场景规则库">
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-2">
+            场景规则库
+            <ScenarioFormationNote />
+          </span>
+        }
+      >
         <Tag tone="neutral">
           场景目录版本 {catalog.version}｜{catalog.document_date}
         </Tag>
       </PageHeader>
-      <ScenarioFormationNote />
 
       <Tabs
         tabs={[
@@ -160,6 +175,10 @@ export default function ScenarioLibraryPage() {
               </select>
             </div>
           )}
+          <div className="flex rounded-[6px] border border-line overflow-hidden">
+            <button type="button" className={`h-8 px-3 text-[12px] ${viewMode === "list" ? "bg-brand text-white" : "bg-surface text-textsub"}`} onClick={() => setViewMode("list")}>清单</button>
+            <button type="button" className={`h-8 px-3 text-[12px] ${viewMode === "graph" ? "bg-brand text-white" : "bg-surface text-textsub"}`} onClick={() => setViewMode("graph")}>关系图</button>
+          </div>
           <Button
             disabled={!canAct("business.export") && !canAct("config.export")}
             title={
@@ -192,8 +211,61 @@ export default function ScenarioLibraryPage() {
         </div>
       )}
 
-      {tab === "scenarios" && (
-        <Card title="投资子场景">
+      {tab === "scenarios" && viewMode === "graph" && (
+        <Card title="配置关系图">
+          <p className="text-[12px] text-textsub mb-3">按当前配置展示领域、一级场景、子场景、规则和可选指标。只展开选中分支，不展示线下筛选过程。</p>
+          <div className="space-y-2">
+            {Object.values(DOMAIN_META).filter((m) => !isRetiredSupervisionDomain(m.id) && (domainFilter === "all" || domainFilter === m.id)).map((domain) => {
+              const groups = liveCatalog.groups.filter((g) => g.domain === domain.id);
+              return (
+                <div key={domain.id} className="border border-line rounded-[8px]">
+                  <button type="button" className="w-full text-left px-3 py-2 text-[14px] font-medium" onClick={() => setGraphFocus(graphFocus === domain.id ? null : domain.id)}>
+                    {domain.label}
+                  </button>
+                  {graphFocus === domain.id || graphFocus?.startsWith(domain.id) || groups.some((g) => graphFocus === g.id || liveCatalog.subscenarios.some((s) => s.parent_id === g.id && s.id === graphFocus)) ? (
+                    <div className="px-3 pb-3 space-y-2">
+                      {groups.map((g) => {
+                        const subs = liveCatalog.subscenarios.filter((s) => s.parent_id === g.id);
+                        const openGroup = graphFocus === g.id || subs.some((s) => s.id === graphFocus);
+                        return (
+                          <div key={g.id} className="pl-3 border-l border-line">
+                            <button type="button" className="text-[13px] text-textmain" onClick={() => setGraphFocus(openGroup && graphFocus === g.id ? domain.id : g.id)}>
+                              {g.name}
+                            </button>
+                            {openGroup && subs.map((s) => {
+                              const linked = liveCatalog.rules.filter((r) => r.primary_subscenario_id === s.id);
+                              const inds = catalog.scenarios.find((x) => x.id === s.id)?.indicator_ids ?? [];
+                              return (
+                                <div key={s.id} className="pl-3 mt-1">
+                                  <button type="button" className="text-[13px] text-brand" onClick={() => { setGraphFocus(s.id); openScenario(s.id); }}>
+                                    {s.id} {s.name}
+                                  </button>
+                                  {graphFocus === s.id && (
+                                    <div className="pl-3 mt-1 text-[12px] text-textsub">
+                                      <div>关联规则：{linked.length ? linked.map((r) => `${r.id} ${r.published?.version ?? "未发布"}`).join("、") : "无关联规则"}</div>
+                                      <div>可选指标：{inds.length ? inds.join("、") : "未设置指标，规则仍可独立运行"}</div>
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          {graphFocus && (
+            <button type="button" className="mt-3 text-[13px] text-brand" onClick={() => setGraphFocus(null)}>回退到领域层</button>
+          )}
+        </Card>
+      )}
+
+      {tab === "scenarios" && viewMode === "list" && (
+        <Card title="监管场景">
           <DataTable<CatalogScenario>
             rows={catalogRows}
             rowKey={(s) => s.id}
@@ -248,7 +320,7 @@ export default function ScenarioLibraryPage() {
         </Card>
       )}
 
-      {(tab === "supplemental" || tab === "scenarios") && (
+      {tab === "scenarios" && viewMode === "list" && (
         <Card title="补充监管场景">
           <DataTable
             rows={suppRows}
@@ -376,6 +448,17 @@ export default function ScenarioLibraryPage() {
                 title: "启用",
                 width: "70px",
                 render: (r) => (r.enabled ? "是" : "否"),
+              },
+              {
+                key: "last",
+                title: "最近执行",
+                width: "140px",
+                render: (r) => {
+                  const last = [...runtime.batches].reverse().find((b) => b.ruleId === r.id && b.kind === "formal");
+                  if (!last) return <span className="text-textsub">尚未正式执行</span>;
+                  const hits = last.facts.filter((f) => f.outcome === "hit").length;
+                  return `${last.businessDate}｜命中 ${hits}`;
+                },
               },
             ]}
           />

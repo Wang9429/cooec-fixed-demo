@@ -111,6 +111,7 @@ export default function ScenarioExecutionPanel({
   toolbarExtra,
   behaviorId,
   expandRules,
+  homePart,
 }: {
   domain: DomainId;
   phaseId?: string | null;
@@ -136,6 +137,7 @@ export default function ScenarioExecutionPanel({
   behaviorId?: string | null;
   /** 投资管理总览展开到规则、命中对象和未关闭事项，不影响其他领域。 */
   expandRules?: boolean;
+  homePart?: "full" | "stats" | "list";
 }) {
   const { filters, risks, actions, canAct, catalog } = useDemoStore();
   const [detail, setDetail] = useState<{ kind: DetailKind; scenarioId: string | null } | null>(null);
@@ -368,15 +370,15 @@ export default function ScenarioExecutionPanel({
   );
 
   const compactStats: { kind: DetailKind; label: string; value: number; unit: string }[] = [
-    { kind: "rules", label: "命中规则数", value: hitRuleIds.length, unit: "条" },
-    { kind: "units", label: "涉及单位数", value: involvedOrgIds.length, unit: "个" },
-    { kind: "pending", label: "待核查事项", value: pendingIds.length, unit: "件" },
+    { kind: "rules", label: "命中规则", value: hitRuleIds.length, unit: "条" },
+    { kind: "units", label: "命中涉及单位", value: involvedOrgIds.length, unit: "家" },
+    { kind: "pending", label: "待核查", value: pendingIds.length, unit: "件" },
     { kind: "open", label: "未关闭整改", value: summary.openRiskIds.filter((id) => {
       const r = asOfRisks.find((x) => x.id === id);
       return r?.status === "rectifying" || r?.status === "pending_verification";
     }).length, unit: "件" },
+    { kind: "overdue", label: "其中逾期", value: summary.overdueRiskIds.length, unit: "件" },
     { kind: "closed", label: "本期完成整改", value: summary.rectifiedClosedRiskIds.length, unit: "件" },
-    { kind: "overdue", label: "逾期整改", value: summary.overdueRiskIds.length, unit: "件" },
   ];
 
   const catalogMode = directoryDomain === "CASH" || directoryDomain === "RIGHTS";
@@ -520,6 +522,7 @@ export default function ScenarioExecutionPanel({
           </span>
         }
         right={
+          homePart === "stats" ? undefined : (
           <div className="flex items-center gap-2 flex-wrap">
             {subtopicOptions && subtopicOptions.length > 0 ? (
               <div className="flex items-center gap-1.5">
@@ -579,6 +582,7 @@ export default function ScenarioExecutionPanel({
               导出当前筛选
             </Button>
           </div>
+          )
         }
       >
         {topicOptions && topicOptions.length > 0 ? (
@@ -611,6 +615,7 @@ export default function ScenarioExecutionPanel({
 
         {toolbarExtra ? <div className="mb-3" data-testid="scenario-toolbar-extra">{toolbarExtra}</div> : null}
 
+        {homePart !== "list" && (
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px]" data-testid="scenario-compact-stats">
           {compactStats.map((it) => (
             <button
@@ -625,8 +630,9 @@ export default function ScenarioExecutionPanel({
             </button>
           ))}
         </div>
+        )}
 
-        {summary.monitoredObjects.length === 0 && summary.openRiskIds.length > 0 && (
+        {homePart !== "stats" && summary.monitoredObjects.length === 0 && summary.openRiskIds.length > 0 && (
           <div className="mt-3">
             <Notice tone="amber" title="历史遗留">
               本期已监测 0 个、历史未关闭 {summary.openRiskIds.length} 件，仍可查阅办理。
@@ -634,7 +640,7 @@ export default function ScenarioExecutionPanel({
           </div>
         )}
 
-        {Object.keys(summary.objectTypeBreakdown).length > 0 && catalogMode === false && (
+        {homePart !== "stats" && Object.keys(summary.objectTypeBreakdown).length > 0 && catalogMode === false && (
           <p className="mt-2 text-[12px] text-textsub">
             对象分类型：
             {Object.entries(summary.objectTypeBreakdown)
@@ -643,6 +649,8 @@ export default function ScenarioExecutionPanel({
             。
           </p>
         )}
+        {homePart !== "stats" && (
+        <>
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <input
             className="h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px] w-[220px]"
@@ -940,6 +948,8 @@ export default function ScenarioExecutionPanel({
             </tbody>
           </table>
         </div>
+        </>
+        )}
         {ledger ? <div className="mt-4">{ledger}</div> : null}
       </Card>
 

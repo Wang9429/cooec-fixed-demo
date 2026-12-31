@@ -181,7 +181,10 @@ export function defaultOrgFor(user: ConfigUser | undefined): { orgId: string; in
 
 export function objectAllowed(user: ConfigUser | undefined, orgId: string, objectId?: string): boolean {
   if (!user) return false;
-  if (orgId === "ORG-TEST" && can(user, "business.read")) return true;
+  if (orgId === "ORG-TEST") {
+    if (!user || !can(user, "business.read")) return false;
+    return authorizedOrgIds(user).has("ORG-HQ") || user.id === "USER-A1" || user.id === "USER-HQ-REVIEW";
+  }
   if (!authorizedOrgIds(user).has(orgId)) return false;
   const objs = authorizedObjectIds(user);
   if (objs === null) return true;

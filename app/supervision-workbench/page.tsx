@@ -69,7 +69,7 @@ export default function WorkbenchPage() {
             .filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))))
             .map((t) => t.riskId),
         );
-        return base.filter((r) => todoIds.has(r.id) || (!r.assignee_user_id && ["pending_review", "investigating", "rectifying", "pending_verification", "tracking"].includes(r.status)));
+        return base.filter((r) => todoIds.has(r.id));
       }
       case "alerts":
         return base.filter((r) => (runtime.alerts ?? []).some((a) => a.riskId === r.id) || r.source_kind === "auto" || Boolean(r.rule_id));
@@ -169,8 +169,8 @@ export default function WorkbenchPage() {
         }
       >
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <input className={`${inputClass} w-[220px]`} placeholder="搜索事项编号、摘要或主对象" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className={`${selectClass} w-[170px]`} value={domain} onChange={(e) => setDomain(e.target.value as never)}>
+          <input className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" placeholder="搜索事项编号、摘要或主对象" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" value={domain} onChange={(e) => setDomain(e.target.value as never)}>
             <option value="all">全部主/关联领域</option>
             {Object.values(DOMAIN_META)
               .filter((m) => !isRetiredSupervisionDomain(m.id))
@@ -180,7 +180,7 @@ export default function WorkbenchPage() {
               </option>
             ))}
           </select>
-          <select className={`${selectClass} w-[130px]`} value={severity} onChange={(e) => setSeverity(e.target.value as never)}>
+          <select className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" value={severity} onChange={(e) => setSeverity(e.target.value as never)}>
             <option value="all">全部等级</option>
             <option value="red">高风险</option>
             <option value="yellow">关注</option>

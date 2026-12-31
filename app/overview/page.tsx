@@ -33,9 +33,12 @@ import {
   managedOrgCount,
   monitorStatusLabel,
   openRectificationCases,
+  openSupervisionCases,
   orgMonitorStatus,
   overdueRectificationCases,
   overviewDomainCards,
+  pendingInvestigationCases,
+  trackingCases,
   relatedObjects,
   showsHitCount,
   validHitRecords,
@@ -85,7 +88,7 @@ function scenariosForRule(ruleId: string): string[] {
 }
 
 export default function OverviewPage() {
-  const { filters, risks, actions, setFilters, user, catalog } = useDemoStore();
+  const { filters, risks, actions, setFilters, user, catalog, runtime } = useDemoStore();
   const [riskId, setRiskId] = useState<string | null>(null);
   const [indicatorId, setIndicatorId] = useState<string | null>(null);
   const [objectId, setObjectId] = useState<string | null>(null);
@@ -139,6 +142,33 @@ export default function OverviewPage() {
   const openRect = useMemo(() => openRectificationCases(overviewScope), [overviewScope]);
   const overdueRect = useMemo(() => overdueRectificationCases(overviewScope), [overviewScope]);
   const completedRect = useMemo(() => completedRectificationCases(overviewScope), [overviewScope]);
+  const pendingCases = useMemo(() => pendingInvestigationCases(overviewScope), [overviewScope]);
+  const trackingOpen = useMemo(() => trackingCases(overviewScope), [overviewScope]);
+  const openSupervision = useMemo(() => openSupervisionCases(overviewScope), [overviewScope]);
+  const newAlerts = useMemo(
+    () =>
+      (runtime.alerts ?? []).filter(
+        (a) => a.firstTriggeredAt >= filters.periodStart && a.firstTriggeredAt <= filters.periodEnd && a.firstTriggeredAt <= filters.asOf,
+      ),
+    [runtime.alerts, filters.periodStart, filters.periodEnd, filters.asOf],
+  );
+  const executedRuleCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const e of seed.rule_evaluations) {
+      if (e.window_end >= filters.periodStart && e.window_end <= filters.periodEnd && e.evaluated_at <= filters.asOf) ids.add(e.rule_id);
+    }
+    for (const b of runtime.batches ?? []) {
+      if (b.kind === "formal" && b.status === "completed") ids.add(b.ruleId);
+    }
+    return ids.size;
+  }, [runtime.batches, filters.periodStart, filters.periodEnd, filters.asOf]);
+  const monitoredScenarioCount = useMemo(() => {
+    const ids = new Set<string>();
+    for (const row of seed.scenario_monitoring_coverage) {
+      if (row.rule_ids?.length) ids.add(row.scenario_id);
+    }
+    return ids.size;
+  }, []);
   const hitMetric = useMemo(() => hitOrgMetric(overviewScope), [overviewScope]);
   const hitOrgs = hitMetric.orgIds;
 
@@ -238,121 +268,107 @@ export default function OverviewPage() {
       </PageHeader>
 
       <section className="space-y-3">
-        <h2 className="text-[16px] font-semibold text-textmain">监管主体全景</h2>
-        <div className="reg-kpis">
-          <KpiCard
-            name="纳管单位数"
-            value={managedOrgCount(orgIds)}
-            unit="家"
-            compare={includesHeadquarters(orgIds) ? "含当前单位及授权范围内下属" : "当前组织范围"}
-            icon={<IconOverview size={20} />}
-            scopeLabel={scopeLabel}
-            onOpen={() => {
-              openOverlay();
-              setUnitScope({ title: "纳管单位", orgIds });
-            }}
-            returnKey="kpi-units"
-          />
-          <KpiCard
-            name="纳管项目数"
-            value={projectRows.length}
-            unit="个"
-            compare="投资项目与境外项目按统一标识去重，不含账户、付款、资产和法人"
-            icon={<IconLayers size={20} />}
-            scopeLabel={scopeLabel}
-            onOpen={() => {
-              openOverlay();
-              setProjectType("all");
-              setObjectScope({
-                title: `纳管项目｜${orgFilterCaption(filters.orgId, filters.includeChildren)}`,
-                mode: "projects",
-                orgIds,
-                focusOrgId: filters.orgId,
-                includeChildren: filters.includeChildren,
-              });
-            }}
-            returnKey="kpi-projects"
-          />
-          <KpiCard
-            name="规则命中涉及单位数"
-            value={hitMetric.display}
-            unit={hitMetric.display === "—" ? undefined : "家"}
-            compare={hitMetric.caption}
-            icon={<IconClipboard size={20} />}
-            scopeLabel={scopeLabel}
-            onOpen={() => {
-              openOverlay();
-              setUnitScope({ title: "规则命中涉及单位", orgIds, hitOnly: true });
-            }}
-            returnKey="kpi-hit-orgs"
-          />
-          <div
-            className="text-left bg-surface border border-line rounded-[10px] px-5 py-[18px] min-h-[168px] h-full flex gap-3.5 shadow-[0_2px_10px_rgba(17,43,77,0.04)]"
-            title={scopeLabel}
-          >
-            <span
-              className="shrink-0 w-10 h-10 rounded-[8px] flex items-center justify-center"
-              style={{ background: "var(--risk-red-bg)", color: "var(--risk-red-fg)" }}
-            >
-              <IconAlert size={20} />
-            </span>
-            <span className="min-w-0 flex-1 flex flex-col h-full">
-              <button
-                type="button"
-                className="text-[13px] text-textsub leading-5 text-left hover:text-brand"
-                data-overlay-return="kpi-open-rect"
-                onClick={() => {
-                  openOverlay();
-                  setCaseScope({ title: "未关闭整改事项", mode: "open-rectification" });
-                }}
-              >
-                未关闭整改事项数
-              </button>
-              <button
-                type="button"
-                className="mt-2 flex h-10 items-end gap-1 text-left"
-                style={{ color: "var(--risk-red-fg)" }}
-                data-overlay-return="kpi-open-rect-num"
-                onClick={() => {
-                  openOverlay();
-                  setCaseScope({ title: "未关闭整改事项", mode: "open-rectification" });
-                }}
-              >
-                <span className="num text-[32px] font-semibold leading-none">{openRect.length}</span>
-                <span className="text-[14px] text-textsub mb-0.5">件</span>
-              </button>
-              <span className="text-[12px] text-textsub mt-1 leading-4">
-                由截至日明细计算，待核查不计；晚于截至日的办理不改写历史。
-              </span>
-              <span className="mt-auto pt-2 flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
-                <button
-                  type="button"
-                  className="text-left hover:underline"
-                  data-overlay-return="kpi-completed-rect"
-                  onClick={() => {
-                    openOverlay();
-                    setCaseScope({ title: "本期完成整改", mode: "completed-rectification" });
-                  }}
-                >
-                  本期完成整改 {completedRect.length} 件
-                </button>
-                <button
-                  type="button"
-                  className="text-left hover:underline"
-                  style={{ color: overdueRect.length ? "var(--risk-red-fg)" : "var(--text-sub)" }}
-                  data-overlay-return="kpi-overdue-rect"
-                  onClick={() => {
-                    openOverlay();
-                    setCaseScope({ title: "逾期整改", mode: "overdue-rectification" });
-                  }}
-                >
-                  逾期整改 {overdueRect.length} 件
-                </button>
-              </span>
-            </span>
-          </div>
+        <h2 className="text-[16px] font-semibold text-textmain">监管范围与执行情况</h2>
+        <div className="reg-kpi-strip">
+          {[
+            { key: "units", name: "纳管单位", value: managedOrgCount(orgIds), unit: "家", note: includesHeadquarters(orgIds) ? "含当前单位及授权范围内下属" : "当前组织范围", open: () => setUnitScope({ title: "纳管单位", orgIds }) },
+            { key: "projects", name: "纳管项目", value: projectRows.length, unit: "个", note: "投资项目与境外项目按统一标识去重", open: () => { setProjectType("all"); setObjectScope({ title: `纳管项目｜${orgFilterCaption(filters.orgId, filters.includeChildren)}`, mode: "projects", orgIds, focusOrgId: filters.orgId, includeChildren: filters.includeChildren }); } },
+            { key: "hits", name: "规则命中涉及单位", value: hitMetric.display, unit: hitMetric.display === "—" ? "" : "家", note: hitMetric.caption, open: () => setUnitScope({ title: "规则命中涉及单位", orgIds, hitOnly: true }) },
+            { key: "scenes", name: "纳入监测场景", value: monitoredScenarioCount, unit: "项", note: "已配置监测关联的场景，不等于线下识别总量", open: () => undefined },
+            { key: "rules", name: "实际执行规则", value: executedRuleCount, unit: "条", note: "统计窗口内留下执行记录的规则编号去重", open: () => setHitList({ title: "命中规则", orgIds }) },
+          ].map((item) => (
+            <button key={item.key} type="button" onClick={() => { openOverlay(); item.open(); }}>
+              <div className="text-[13px] text-textsub">{item.name}</div>
+              <div className="mt-1 flex items-end gap-1">
+                <span className="num text-[28px] font-semibold leading-none">{item.value}</span>
+                {item.unit ? <span className="text-[13px] text-textsub mb-0.5">{item.unit}</span> : null}
+              </div>
+              <div className="mt-1 text-[12px] text-textsub leading-4">{item.note}</div>
+            </button>
+          ))}
         </div>
+      </section>
 
+      <section className="space-y-3">
+        <h2 className="text-[16px] font-semibold text-textmain">预警与处置</h2>
+        <div className="reg-kpi-strip cols-6">
+          {[
+            { key: "alerts", name: "本期新增预警", value: newAlerts.length, unit: "条", ids: newAlerts.map((a) => a.riskId) },
+            { key: "pending", name: "当前待核查", value: pendingCases.length, unit: "件", ids: pendingCases.map((r) => r.id) },
+            { key: "tracking", name: "持续跟踪", value: trackingOpen.length, unit: "件", ids: trackingOpen.map((r) => r.id) },
+            { key: "open-rect", name: "未关闭整改", value: openRect.length, unit: "件", ids: openRect.map((r) => r.id) },
+            { key: "overdue", name: "其中逾期整改", value: overdueRect.length, unit: "件", ids: overdueRect.map((r) => r.id) },
+            { key: "done", name: "本期完成整改", value: completedRect.length, unit: "件", ids: completedRect.map((r) => r.id) },
+          ].map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => {
+                openOverlay();
+                setCaseScope({ title: item.name, mode: "ids", ids: item.ids });
+              }}
+            >
+              <div className="text-[13px] text-textsub">{item.name}</div>
+              <div className="mt-1 flex items-end gap-1">
+                <span className="num text-[28px] font-semibold leading-none" style={{ color: item.key === "overdue" && item.value ? "var(--risk-red-fg)" : undefined }}>{item.value}</span>
+                <span className="text-[13px] text-textsub mb-0.5">{item.unit}</span>
+              </div>
+              <div className="mt-1 text-[12px] text-textsub">{item.key === "pending" ? `未关闭监管事项 ${openSupervision.length} 件` : "点击查看明细"}</div>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <section>
+        <h2 className="text-[16px] font-semibold text-textmain mb-3">四领域对比</h2>
+        <div className="bg-surface border border-line rounded-[10px] overflow-hidden">
+          <table className="w-full text-[13px]">
+            <thead className="bg-[#f7faff] text-textsub">
+              <tr>
+                <th className="text-left font-medium px-3 py-2">领域</th>
+                <th className="text-left font-medium px-3 py-2">核心业务指标</th>
+                <th className="text-left font-medium px-3 py-2">监测状态</th>
+                <th className="text-right font-medium px-3 py-2">待核查</th>
+                <th className="text-right font-medium px-3 py-2">未关闭整改</th>
+                <th className="text-right font-medium px-3 py-2">逾期</th>
+              </tr>
+            </thead>
+            <tbody>
+              {domainCards.map((card) => {
+                const pending = pendingInvestigationCases(overviewScope, card.domain).length;
+                return (
+                  <tr key={card.domain} className="border-t border-line">
+                    <td className="px-3 py-2">
+                      <Link href={DOMAIN_META[card.domain].route} className="text-brand hover:underline">{DOMAIN_META[card.domain].label}</Link>
+                    </td>
+                    <td className="px-3 py-2">
+                      {card.metrics.map((slot) => {
+                        const parts = metricValueText(slot);
+                        return (
+                          <button key={`${slot.indicatorId}-${slot.display}`} type="button" className="mr-3 text-left hover:text-brand" onClick={() => slot.indicatorId && setIndicatorId(slot.indicatorId)}>
+                            <span className="text-textsub">{slot.label} </span>
+                            <span className="num font-semibold">{parts.value}{parts.unit === "%" ? "%" : parts.unit ? ` ${parts.unit}` : ""}</span>
+                          </button>
+                        );
+                      })}
+                    </td>
+                    <td className="px-3 py-2">{card.hitMonitorLabel}</td>
+                    <td className="px-3 py-2 text-right num">{pending}</td>
+                    <td className="px-3 py-2 text-right">
+                      <button type="button" className="num text-brand" onClick={() => setCaseScope({ title: `${DOMAIN_META[card.domain].label}未关闭整改`, mode: "open-rectification", domain: card.domain })}>
+                        {card.openRectificationCount}
+                      </button>
+                    </td>
+                    <td className="px-3 py-2 text-right num" style={{ color: card.overdueRectificationCount ? "var(--risk-red-fg)" : undefined }}>{card.overdueRectificationCount}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section>
         <Card title="所属单位监管情况">
           <OrgPanorama
             selectedOrgId={authOrgs.has(filters.orgId) ? filters.orgId : [...authOrgs][0] ?? ROOT_ORG_ID}
@@ -385,42 +401,6 @@ export default function OverviewPage() {
             }}
           />
         </Card>
-      </section>
-
-      <section>
-        <h2 className="text-[16px] font-semibold text-textmain mb-3">专项领域监管概况</h2>
-        <div className="reg-domains">
-          {domainCards.map((card) => (
-            <DomainOverviewCard
-              key={card.domain}
-              card={card}
-              onOpenIndicator={(id) => {
-                openOverlay();
-                setIndicatorId(id);
-              }}
-              onOpenHits={() => {
-                openOverlay();
-                setHitList({ title: `${DOMAIN_META[card.domain].label}监测结果`, orgIds, domain: card.domain });
-              }}
-              onOpenRectification={() => {
-                openOverlay();
-                setCaseScope({
-                  title: `${DOMAIN_META[card.domain].label}未关闭整改`,
-                  mode: "open-rectification",
-                  domain: card.domain,
-                });
-              }}
-              onOpenOverdue={() => {
-                openOverlay();
-                setCaseScope({
-                  title: `${DOMAIN_META[card.domain].label}逾期整改`,
-                  mode: "overdue-rectification",
-                  domain: card.domain,
-                });
-              }}
-            />
-          ))}
-        </div>
       </section>
 
       <Modal

@@ -74,7 +74,7 @@ function orgAllowed(orgId: string, scopeOrg: string, isolated: IsolatedDataset |
 }
 
 function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact[]; template: RuleTemplateId } | { error: string } {
-  const template = templateOfRule(req.ruleId, req.template);
+  const template = templateOfRule(req.ruleId, req.template) ?? templateOfRule(req.ruleId, typeof req.params.executable_template === "string" ? req.params.executable_template : null);
   if (!template) return { error: "当前规则没有可执行模板，不能伪造执行成功。" };
   const params = mergeParams(template, req.params);
   const isolated = runtime.isolated;
@@ -613,6 +613,26 @@ export function checkDueReminders(runtime: RuntimeState, risks: RiskCase[], user
 export function ensureIsolated(runtime: RuntimeState): RuntimeState {
   if (runtime.isolated) return runtime;
   return { ...runtime, isolated: emptyIsolated() };
+}
+
+export function seedBaselineTodos(runtime: RuntimeState, risks: RiskCase[], users: RunRequest["users"]): RuntimeState {
+  if (runtime.todos.length) return runtime;
+  const next = cloneRuntime(runtime);
+  for (const risk of risks) {
+    if (["closed", "excluded"].includes(risk.status)) continue;
+    const candidates = receivers(users, risk.owner_org_id);
+    if (risk.status === "rectifying") {
+      const rectifiers = users.filter((u) => u.status === "enabled" && (u.role_ids.includes("ROLE-UNIT") || u.id === "USER-A1")).map((u) => u.id);
+      openTodo(next, risk, "rectification", rectifiers.length ? rectifiers : candidates, risk.rectification_plan?.due_date ?? risk.current_task_due_date, runtime.businessDate);
+    } else if (risk.status === "pending_verification") {
+      openTodo(next, risk, "verification", users.filter((u) => u.id === "USER-HQ-REVIEW").map((u) => u.id), risk.rectification_plan?.due_date ?? risk.current_task_due_date, runtime.businessDate);
+    } else if (risk.status === "tracking") {
+      openTodo(next, risk, "tracking", risk.assignee_user_id ? [risk.assignee_user_id] : candidates, risk.tracking_next_date ?? risk.current_task_due_date, runtime.businessDate);
+    } else if (risk.status === "pending_review" || risk.status === "investigating") {
+      openTodo(next, risk, "investigation", risk.assignee_user_id ? [risk.assignee_user_id] : candidates, risk.current_task_due_date, runtime.businessDate);
+    }
+  }
+  return next;
 }
 
 export { summarizeFacts };

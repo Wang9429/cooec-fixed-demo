@@ -309,6 +309,33 @@ export function overdueRectificationCases(scope: OverviewScope, domain?: DomainI
   return openRectificationCases(scope, domain).filter((r) => isOverdueRectification(r, scope.asOf));
 }
 
+export function pendingInvestigationCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  return scopedRisksAtAsOf(scope).filter((r) => {
+    if (r.status !== "pending_review" && r.status !== "investigating") return false;
+    if (domain && !r.domains.includes(domain)) return false;
+    return true;
+  });
+}
+
+export function trackingCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  return scopedRisksAtAsOf(scope).filter((r) => {
+    if (r.status !== "tracking") return false;
+    if (domain && !r.domains.includes(domain)) return false;
+    return true;
+  });
+}
+
+export function openSupervisionCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  const ids = new Set<string>();
+  const out: RiskCase[] = [];
+  for (const r of [...pendingInvestigationCases(scope, domain), ...trackingCases(scope, domain), ...openRectificationCases(scope, domain)]) {
+    if (ids.has(r.id)) continue;
+    ids.add(r.id);
+    out.push(r);
+  }
+  return out;
+}
+
 function hasBusinessObjects(
   orgIds: Set<string>,
   allowedObjectIds: string[] | null,

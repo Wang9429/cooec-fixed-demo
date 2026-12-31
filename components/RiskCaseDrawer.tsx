@@ -205,7 +205,7 @@ function RiskCaseDrawerBody({
   onClose: () => void;
   sourceLabel?: string;
 }) {
-  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial } = useDemoStore();
+  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial, businessDate } = useDemoStore();
   const [tab, setTab] = useState("overview");
   const [pending, setPending] = useState<ActionOption | null>(null);
   const [note, setNote] = useState("");
@@ -292,7 +292,7 @@ function RiskCaseDrawerBody({
       setFormError("不能由原办理人自行复核。请切换总部复核人员B后办理。");
       return;
     }
-    act({
+    const result = act({
       riskId: risk.id,
       kind: pending.kind,
       actor: actorName,
@@ -301,8 +301,13 @@ function RiskCaseDrawerBody({
       measure: measure.trim() || undefined,
       responsible: responsible.trim() || undefined,
       dueDate: due || null,
+      nextDate: due || null,
       evidenceIds: risk.evidence_ids,
     });
+    if (!result.ok) {
+      setFormError(result.message);
+      return;
+    }
     setFlash(
       pending.kind === "pass_verification"
         ? "复核通过，事项已闭环。相关领域首页、场景表、指标与综合总览已同步更新。"
@@ -356,6 +361,10 @@ function RiskCaseDrawerBody({
             }
             if (allowed && o.kind === "pass_verification" && risk.id === "R07" && !adoptedVerify) {
               deny = "请先在材料页采用复核记录后再通过";
+            }
+            if (allowed && filters.asOf !== businessDate) {
+              allowed = false;
+              deny = "当前查看历史截至日，请返回当前办理后再操作";
             }
             return (
               <Button
@@ -443,6 +452,11 @@ function RiskCaseDrawerBody({
                   placeholder="例如：已核对概算批复与成本构成，确认预计完工投资超出有效概算，需要编制调整方案。"
                 />
               </Field>
+              {(pending.kind === "start_tracking" || pending.kind === "continue_tracking") && (
+                <Field label="下次核查日" required>
+                  <input type="date" className={inputClass} value={due} onChange={(e) => setDue(e.target.value)} />
+                </Field>
+              )}
               {pending.needsMeasure && (
                 <div className="grid sm:grid-cols-3 gap-x-4">
                   <Field label="整改措施" required>

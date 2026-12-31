@@ -17,6 +17,8 @@ export const PERIOD_OPTIONS = [
 /** 已有办理记录可还原的截至日。默认 6 月末快照；5 月 15 日可还原 R11 关闭前状态，无独立财务快照。 */
 export const AS_OF_OPTIONS = [
   { value: SNAPSHOT_PERIOD.asOf, label: "2026-06-30", note: "期间快照" },
+  { value: "2026-06-28", label: "2026-06-28", note: "办理过程还原" },
+  { value: "2026-06-25", label: "2026-06-25", note: "办理过程还原" },
   { value: "2026-06-20", label: "2026-06-20", note: "新事项办理前" },
   { value: "2026-05-15", label: "2026-05-15", note: "事项状态还原" },
 ];
@@ -26,9 +28,13 @@ function encodeOrg(orgId: string, includeChildren: boolean) {
 }
 
 export default function FilterBar({ className = "" }: { className?: string }) {
-  const { filters, setFilters, user } = useDemoStore();
+  const { filters, setFilters, user, businessDate } = useDemoStore();
   const allowedOrgs = useMemo(() => authorizedOrgIds(user), [user]);
   const { runtime } = useDemoStore();
+  const asOfOptions = useMemo(() => {
+    const extra = [businessDate, filters.asOf].filter((d) => d && !AS_OF_OPTIONS.some((o) => o.value === d));
+    return [...AS_OF_OPTIONS, ...extra.map((value) => ({ value, label: value, note: "办理生效日" }))];
+  }, [businessDate, filters.asOf]);
   const orgOptions = [
     ...seed.organizations.filter((o) => allowedOrgs.has(o.id)),
     ...(runtime.isolated && allowedOrgs.has("ORG-HQ")
@@ -96,14 +102,22 @@ export default function FilterBar({ className = "" }: { className?: string }) {
           aria-label="业务截至日"
           onChange={(e) => setFilters({ asOf: e.target.value })}
         >
-          {AS_OF_OPTIONS.map((d) => (
+          {asOfOptions.map((d) => (
             <option key={d.value} value={d.value}>
               {d.label}
             </option>
           ))}
-          {!AS_OF_OPTIONS.some((d) => d.value === filters.asOf) && <option value={filters.asOf}>{filters.asOf}</option>}
         </select>
       </div>
+      {filters.asOf !== businessDate && (
+        <button
+          type="button"
+          className="h-9 px-3 rounded-[8px] border border-brand text-[13px] text-brand hover:bg-tint"
+          onClick={() => setFilters({ asOf: businessDate })}
+        >
+          返回当前办理
+        </button>
+      )}
     </div>
   );
 }

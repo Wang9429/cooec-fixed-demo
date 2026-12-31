@@ -109,6 +109,8 @@ export interface CatalogRule {
   versions: RuleVersion[];
   runtime_capability?: RuntimeCapability;
   domain?: string;
+  executable_template?: string;
+  scope_org_id?: string;
 }
 
 export interface CatalogIndicator {
@@ -272,6 +274,9 @@ export function ruleRuntimeKind(r: CatalogRule, sub?: CatalogSubscenario | null)
   if (sub?.execution_mode === "professional_review_support") return "manual_review";
   if (r.id === config.rule_editor.new_rule_example.id) return "executable";
   if (["FA-R20-01", "CASH-R05", "PTY-R01", "INT-R01"].includes(r.id)) return "executable";
+  if (r.executable_template || typeof r.draft_parameters.executable_template === "string" || typeof r.published?.parameters.executable_template === "string") {
+    return "executable";
+  }
   if (typeof r.draft_parameters.attention_eac_ratio_gte === "number" || typeof r.published?.parameters.attention_eac_ratio_gte === "number") {
     return "executable";
   }
@@ -292,12 +297,24 @@ function ensureExecutableParams(rule: CatalogRule): CatalogRule {
     "INT-R01": { event_window_days: 90 },
   };
   const extra = defaults[rule.id];
+  const templates: Record<string, string> = {
+    "FA-R20-01": "eac_ratio",
+    "CASH-R05": "duplicate_payment",
+    "PTY-R01": "holding_consistency",
+    "INT-R01": "event_route_exposure",
+  };
   if (!extra) return rule;
-  const draft = { ...extra, ...rule.draft_parameters };
+  const draft = { ...extra, ...rule.draft_parameters, executable_template: templates[rule.id] };
   const published = rule.published
-    ? { ...rule.published, parameters: { ...extra, ...rule.published.parameters } }
+    ? { ...rule.published, parameters: { ...extra, ...rule.published.parameters, executable_template: templates[rule.id] } }
     : rule.published;
-  return { ...rule, draft_parameters: draft, published, runtime_capability: "structured_executable" };
+  return {
+    ...rule,
+    draft_parameters: draft,
+    published,
+    runtime_capability: "structured_executable",
+    executable_template: templates[rule.id],
+  };
 }
 
 export const RULE_RUNTIME_LABEL: Record<RuleRuntimeKind, string> = {
@@ -749,6 +766,49 @@ export function blankRule(id: string, sub: CatalogSubscenario | undefined): Cata
     draft_parameters: { deviation_gt_pct: 10 },
     published: null,
     versions: [],
+  };
+}
+
+export const EXECUTABLE_TEMPLATE_OPTIONS = [
+  { id: "eac_ratio", label: "投资执行超概算", sourceRuleId: "FA-R20-01", domain: "FA", params: { attention_eac_ratio_gte: 0.95, red_eac_ratio_gt: 1, executable_template: "eac_ratio" } },
+  { id: "duplicate_payment", label: "疑似重复付款", sourceRuleId: "CASH-R05", domain: "CASH", params: { amount_tolerance_wan: 0, executable_template: "duplicate_payment" } },
+  { id: "holding_consistency", label: "产权信息一致性", sourceRuleId: "PTY-R01", domain: "RIGHTS", params: { comparison_tolerance_pp: 0.01, require_same_effective_date: 1, executable_template: "holding_consistency" } },
+  { id: "event_route_exposure", label: "国际事件业务影响", sourceRuleId: "INT-R01", domain: "INTL", params: { event_window_days: 90, executable_template: "event_route_exposure" } },
+] as const;
+
+export function copyExecutableRule(
+  source: CatalogRule,
+  rules: CatalogRule[],
+  subscenarios: CatalogSubscenario[],
+): CatalogRule {
+  const template =
+    source.executable_template ??
+    (typeof source.draft_parameters.executable_template === "string" ? source.draft_parameters.executable_template : "") ??
+    EXECUTABLE_TEMPLATE_OPTIONS.find((t) => t.sourceRuleId === source.id)?.id ??
+    "";
+  const option = EXECUTABLE_TEMPLATE_OPTIONS.find((t) => t.id === template);
+  const domain = option?.domain ?? subscenarios.find((s) => s.id === source.primary_subscenario_id)?.domain ?? "FA";
+  const id = nextRuleId(domain, rules);
+  return {
+    id,
+    name: `${source.name}（隔离测试）`,
+    primary_subscenario_id: source.primary_subscenario_id,
+    condition_description: source.condition_description,
+    status: "draft",
+    enabled: false,
+    version_id: "DRAFT-1",
+    draft_parameters: {
+      ...(option?.params ?? {}),
+      ...source.draft_parameters,
+      executable_template: template,
+      scope_org_id: "ORG-TEST",
+    },
+    published: null,
+    versions: [],
+    runtime_capability: "structured_executable",
+    executable_template: template,
+    scope_org_id: "ORG-TEST",
+    domain,
   };
 }
 

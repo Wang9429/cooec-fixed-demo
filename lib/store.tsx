@@ -16,8 +16,8 @@ import {
 import { syncLiveFromCatalog } from "./live-config";
 import { emptyRuntime, type IsolatedDataset, type RuntimeState } from "./runtime-model";
 import { syncRuntime } from "./runtime-live";
-import { checkDueReminders, syncTodosAfterAction, trialOrRun, type RunRequest } from "./monitoring-runtime";
-import { templateOfRule } from "./rule-engine";
+import { checkDueReminders, seedBaselineTodos, syncTodosAfterAction, trialOrRun, type RunRequest } from "./monitoring-runtime";
+import { templateFromParams, templateOfRule } from "./rule-engine";
 
 /**
  * 本地业务与配置状态：首次从种子复制，刷新保留修改。
@@ -105,7 +105,7 @@ interface StoreValue extends PersistedState {
   resetDemo: () => void;
   resetBusiness: () => void;
   resetConfig: () => void;
-  act: (input: ActionInput) => void;
+  act: (input: ActionInput) => { ok: boolean; message: string };
   addUrge: (riskId: string, note: string) => void;
   addImportBatch: (b: Omit<ImportBatch, "id" | "recorded_at" | "effective_date">) => void;
   adoptMaterial: (input: Omit<AdoptedMaterial, "id" | "recorded_at" | "effective_date">) => void;
@@ -171,7 +171,7 @@ function initialState(): PersistedState {
     adoptedMaterials: [],
     role: "ROLE-HQ-SUPERVISE",
     userId: initialUserId,
-    runtime: emptyRuntime(AS_OF),
+    runtime: seedBaselineTodos(emptyRuntime(AS_OF), JSON.parse(JSON.stringify(seed.risk_cases)) as RiskCase[], config.users),
   };
 }
 
@@ -214,7 +214,7 @@ function applyAction(
 
   switch (input.kind) {
     case "claim":
-      if (prev.status !== "pending_review") return { risks, actions };
+      if (prev.status !== "pending_review" && !(prev.status === "investigating" && !prev.assignee_user_id)) return { risks, actions };
       to = "investigating";
       next.assignee_display_name = input.actor;
       next.assignee_user_id = input.actorUserId ?? null;
@@ -266,7 +266,7 @@ function applyAction(
     case "end_tracking":
       if (prev.status !== "tracking") return { risks, actions };
       to = "closed";
-      next.close_reason = "excluded";
+      next.close_reason = "tracking_ended";
       next.closed_at = asOf;
       next.investigation_conclusion = input.note;
       break;
@@ -377,6 +377,7 @@ function readStorage() {
         if (!parsed.role) parsed.role = "ROLE-HQ-SUPERVISE";
         if (!parsed.adoptedMaterials) parsed.adoptedMaterials = [];
         if (!parsed.runtime) parsed.runtime = emptyRuntime(AS_OF);
+        parsed.runtime = seedBaselineTodos(parsed.runtime, parsed.risks, config.users);
         syncRuntime(parsed.runtime);
         const known = new Set(parsed.risks.map((r) => r.id));
         for (const r of seed.risk_cases) {
@@ -512,19 +513,24 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
 
   const act = useCallback(
     (input: ActionInput) => {
-      if (!canCaseAction(user, input.kind)) return;
+      if (!canCaseAction(user, input.kind)) return { ok: false, message: "当前身份无权办理该节点。" };
       const cur = snapshot.state;
-      if (filters.asOf !== cur.runtime.businessDate) return;
+      if (filters.asOf !== cur.runtime.businessDate) {
+        return { ok: false, message: "当前查看的是历史截至日，不能改写过去。请先返回当前办理。" };
+      }
       const before = cur.risks.find((r) => r.id === input.riskId);
-      if (input.kind === "claim" && before?.assignee_user_id && before.assignee_user_id !== user?.id && before.status === "investigating") {
-        return;
+      if (!before) return { ok: false, message: "未找到事项。" };
+      if (input.kind === "claim" && before.assignee_user_id && before.assignee_user_id !== user?.id && before.status === "investigating") {
+        return { ok: false, message: "该事项已被其他人员认领，不能重复认领。" };
       }
       const res = applyAction(cur.risks, cur.actions, input, cur.runtime.businessDate);
       const updated = res.risks.find((r) => r.id === input.riskId);
-      const runtime = updated
-        ? syncTodosAfterAction(cur.runtime, updated, snapshot.config.users, cur.runtime.businessDate, input.kind)
-        : cur.runtime;
+      if (!updated || (updated.status === before.status && updated.assignee_user_id === before.assignee_user_id && input.kind !== "continue_tracking" && input.kind !== "assign")) {
+        return { ok: false, message: "当前状态不允许该操作，或必填条件未满足。" };
+      }
+      const runtime = syncTodosAfterAction(cur.runtime, updated, snapshot.config.users, cur.runtime.businessDate, input.kind);
       writeState({ ...cur, ...res, runtime });
+      return { ok: true, message: "办理成功。" };
     },
     [filters.asOf, user],
   );
@@ -688,15 +694,22 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         const rule = snapshot.config.catalog.rules.find((r) => r.id === input.ruleId);
         const params = input.kind === "trial" ? (rule?.draft_parameters ?? input.params) : (rule?.published?.parameters ?? input.params);
         const version = input.kind === "trial" ? `DRAFT-${rule?.version_id ?? "V0"}` : (rule?.published?.version ?? input.ruleVersion);
+        const template =
+          input.template ??
+          rule?.executable_template ??
+          templateFromParams(params) ??
+          templateOfRule(input.ruleId);
+        const scopedOrg = rule?.scope_org_id ?? (typeof params.scope_org_id === "string" ? params.scope_org_id : undefined);
         const result = trialOrRun(
           { runtime: cur.runtime, risks: cur.risks, actions: cur.actions },
           {
             ...input,
+            orgId: scopedOrg === "ORG-TEST" ? "ORG-TEST" : input.orgId,
             params,
             ruleVersion: version,
             published: Boolean(rule?.published) && rule?.status === "published",
             enabled: rule?.enabled !== false && rule?.status !== "disabled",
-            template: input.template ?? templateOfRule(input.ruleId),
+            template,
             actor: { id: user?.id ?? "unknown", name: user?.name ?? "监管人员" },
             users: snapshot.config.users,
           },

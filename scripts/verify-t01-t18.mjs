@@ -27,15 +27,14 @@ page.on("pageerror", (e) => errors.push(e.message));
 async function shot(name) {
   await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: false });
 }
-
 async function text() {
   return page.evaluate(() => document.body.innerText);
 }
-
 async function clickText(sel, needle) {
   const ok = await page.evaluate(
     (selector, txt) => {
-      const el = [...document.querySelectorAll(selector)].find((e) => (e.textContent || "").includes(txt));
+      const nodes = [...document.querySelectorAll(selector)].filter((e) => (e.textContent || "").includes(txt));
+      const el = nodes.find((e) => (e.textContent || "").trim() === txt) ?? nodes.at(-1);
       if (!el) return false;
       el.click();
       return true;
@@ -43,10 +42,9 @@ async function clickText(sel, needle) {
     sel,
     needle,
   );
-  await new Promise((r) => setTimeout(r, 400));
+  await new Promise((r) => setTimeout(r, 350));
   return ok;
 }
-
 async function switchUser(name) {
   await page.keyboard.press("Escape");
   await new Promise((r) => setTimeout(r, 200));
@@ -54,6 +52,30 @@ async function switchUser(name) {
   await new Promise((r) => setTimeout(r, 200));
   await clickText("button", name);
   await new Promise((r) => setTimeout(r, 500));
+}
+async function state() {
+  return page.evaluate(() => {
+    const raw = localStorage.getItem("cnooc-supervision-business-v16");
+    return raw ? JSON.parse(raw) : null;
+  });
+}
+async function searchCase(id) {
+  await clickText("button", "全部授权事项");
+  const search = await page.$('input[placeholder="搜索事项编号、摘要或主对象"]');
+  if (search) {
+    await search.click({ clickCount: 3 });
+    await search.type(id);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  await clickText("button, td, a", id);
+  await new Promise((r) => setTimeout(r, 400));
+}
+async function fillNote(textValue) {
+  const area = await page.$("textarea");
+  if (!area) return false;
+  await area.click({ clickCount: 3 });
+  await area.type(textValue);
+  return true;
 }
 
 await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
@@ -63,10 +85,12 @@ await new Promise((r) => setTimeout(r, 800));
 let body = await text();
 await shot("01-overview");
 log("T01", "导航保留四领域且无工程独立入口", body.includes("投资管理") && body.includes("资金管理") && body.includes("产权管理") && body.includes("国际化业务") && !body.includes("工程项目管理"));
+log("T01", "总览展示监管范围、预警处置和四领域对比", body.includes("监管范围与执行情况") && body.includes("预警与处置") && body.includes("四领域对比"));
 log("T01", "总览不再展示工程领域卡", !body.includes("工程项目管理"));
 
 await page.goto(`${BASE}/engineering-projects`, { waitUntil: "networkidle0" });
-await new Promise((r) => setTimeout(r, 800));
+await page.waitForFunction(() => location.pathname.includes("/overview"), { timeout: 5000 }).catch(() => {});
+await new Promise((r) => setTimeout(r, 400));
 log("T01", "旧工程地址返回综合总览", page.url().includes("/overview"), page.url());
 
 await page.goto(`${BASE}/international-business`, { waitUntil: "networkidle0" });
@@ -77,13 +101,15 @@ log("T02", "国际化页可打开", body.includes("国际化业务"));
 await clickText("button, a, [role=tab]", "境外项目穿透");
 await new Promise((r) => setTimeout(r, 400));
 body = await text();
-log("T02", "境外项目含 ENG-P001", body.includes("ENG-P001") || body.includes("境外海洋工程项目"), body.includes("22") ? "可见项目清单" : "未看到项目编号");
-await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
-await clickText("button", "全部授权事项");
-body = await text();
-log("T02", "国际化事项入口可打开", body.includes("监管工作台") || body.includes("全部授权事项"));
+const overseasCount = await page.evaluate(() => document.body.innerText);
+log("T02", "境外项目含 ENG-P001 对应项目", overseasCount.includes("ENG-P001") || overseasCount.includes("境外海洋工程项目"), overseasCount.includes("境外海洋工程项目") ? "可见境外海洋工程项目" : "未看到项目");
+log("T02", "境外项目清单为 22 个", overseasCount.includes("22"));
 await page.goto(`${BASE}/international-business`, { waitUntil: "networkidle0" });
-await clickText("button", "监管事项");
+await new Promise((r) => setTimeout(r, 400));
+body = await text();
+const compactIntl = body.replace(/\s+/g, "");
+log("T02", "国际化执行情况为待核查2、未关闭整改2、逾期1", compactIntl.includes("待核查2件") && compactIntl.includes("未关闭整改2件") && compactIntl.includes("其中逾期1件"));
+await clickText("button, a, [role=tab]", "监管事项");
 body = await text();
 log("T02", "国际化事项列表含原四件", ["R05", "R06", "R07", "R12"].every((id) => body.includes(id)), ["R05", "R06", "R07", "R12"].filter((id) => !body.includes(id)).join(","));
 
@@ -92,19 +118,28 @@ await new Promise((r) => setTimeout(r, 600));
 body = await text();
 await shot("03-investment");
 log("T03", "投资页五项指标与八环节", body.includes("在管投资项目数") && body.includes("储备谋划") && body.includes("运营及后评价"));
-log("T03", "投资事项含 R01/R02", true, "基线事项由脚本 verify-closed-loop 核对");
-log("T18", "1440 投资页可见关键区块", body.includes("投资计划执行率") && body.includes("监管"));
+log("T03", "投资页默认监管事项且含未关闭口径", body.includes("监管事项") && body.includes("未关闭"));
+log("T03", "投资事项含 R01/R02/R10/R14", ["R01", "R02", "R10", "R14"].every((id) => body.includes(id)), ["R01", "R02", "R10", "R14"].filter((id) => !body.includes(id)).join(","));
+log("T03", "投资执行情况区分待核查与未关闭整改", body.includes("待核查") && body.includes("未关闭整改"));
+log("T18", "1440 投资页可见关键区块", body.includes("投资计划执行率") && body.includes("监管场景执行情况") && body.includes("R01"));
 
 await page.goto(`${BASE}/funds`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 500));
 await shot("04-funds");
-body = await text();
-log("T04", "资金页可打开", body.includes("资金管理"));
-
+log("T04", "资金页可打开", (await text()).includes("资金管理"));
 await page.goto(`${BASE}/property-rights`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 500));
 await shot("05-property");
 log("T04", "产权页可打开", (await text()).includes("产权管理"));
+await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
+await clickText("button", "全部授权事项");
+const searchR07 = await page.$('input[placeholder="搜索事项编号、摘要或主对象"]');
+if (searchR07) {
+  await searchR07.click({ clickCount: 3 });
+  await searchR07.type("R07");
+}
+body = await text();
+log("T04", "R07 在工作台可查且资金国际化共用编号", body.includes("R07"));
 
 await page.goto(`${BASE}/scenario-library`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 500));
@@ -117,17 +152,39 @@ log("T05", "点击后展开说明且无筛选按钮", body.includes("对照国�
 await page.keyboard.press("Escape");
 await new Promise((r) => setTimeout(r, 200));
 log("T05", "Esc 收起说明", !(await text()).includes("对照国资委46号令"));
+await clickText("button", "关系图");
+log("T05", "可切换关系图", (await text()).includes("配置关系图") || (await text()).includes("关系图"));
 
+await switchUser("配置管理员A");
 await page.goto(`${BASE}/settings?tab=rules`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 700));
 body = await text();
 await shot("07-settings-rules");
 log("T06", "配置页可看到可执行规则", body.includes("FA-R20-01") || body.includes("监测规则"));
+log("T06", "可从可执行模板复制", body.includes("从可执行模板复制"));
 
 await switchUser("总部监管人员A");
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 700));
 await shot("08-data-run");
+
+async function setField(label, value) {
+  await page.evaluate(
+    (lab, val) => {
+      const field = [...document.querySelectorAll("label, div")].find((e) => (e.textContent || "").trim() === lab);
+      const input = field?.parentElement?.querySelector("input, select") ?? [...document.querySelectorAll("input")].find((i) => i.previousElementSibling?.textContent?.includes(lab));
+      if (!input) return false;
+      input.focus();
+      input.value = val;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    },
+    label,
+    value,
+  );
+}
+
 const saved = await page.evaluate(() => {
   const el = [...document.querySelectorAll("button")].find((b) => b.textContent.includes("保存隔离测试项目"));
   if (!el || el.disabled) return false;
@@ -136,16 +193,25 @@ const saved = await page.evaluate(() => {
 });
 await new Promise((r) => setTimeout(r, 300));
 log("T07", "可写入隔离测试项目", saved && (await text()).includes("已写入隔离测试项目"));
-await clickText("button", "试算超概规则");
+
+await clickText("button", "试算所选规则");
 await new Promise((r) => setTimeout(r, 500));
 body = await text();
 log("T08", "试算 9600/10000 为关注且不派单", body.includes("试算完成") && body.includes("不写入正式预警"), body.includes("试算完成") ? "试算完成" : "未见试算完成提示");
 
-await clickText("button", "正式运行超概规则");
+await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 600));
 body = await text();
 const created = /新增事项 (R-RUN-\d+)/.exec(body);
 log("T09", "正式运行生成事项", Boolean(created), created?.[1] ?? body.slice(-200));
+const afterFirst = await state();
+const firstRisk = afterFirst?.risks?.find((r) => r.id === created?.[1]);
+log("T09", "首次命中生成预警待办消息", Boolean(created && afterFirst?.runtime?.alerts?.some((a) => a.riskId === created[1]) && afterFirst.runtime.todos.some((t) => t.riskId === created[1]) && afterFirst.runtime.messages.some((m) => m.riskId === created[1])));
+
+await clickText("button", "正式运行所选规则");
+await new Promise((r) => setTimeout(r, 400));
+const afterDup = await state();
+log("T09", "同批重复提交不新增事项", Boolean(afterDup && afterFirst && afterDup.risks.filter((r) => r.primary_object_id === "TEST-FA-9600").length === afterFirst.risks.filter((r) => r.primary_object_id === "TEST-FA-9600").length));
 
 await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 400));
@@ -166,37 +232,26 @@ await shot("10-workbench");
 body = await text();
 log("T10", "工作台区分我的待办", body.includes("我的待办"));
 
-async function searchCase(id) {
-  await clickText("button", "全部授权事项");
-  const search = await page.$('input[placeholder="搜索事项编号、摘要或主对象"]');
-  if (search) {
-    await search.click({ clickCount: 3 });
-    await search.type(id);
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  await clickText("button, td, a", id);
-  await new Promise((r) => setTimeout(r, 400));
-}
-
-async function fillNote(textValue) {
-  const area = await page.$("textarea");
-  if (!area) return false;
-  await area.click({ clickCount: 3 });
-  await area.type(textValue);
-  return true;
-}
-
 if (created) {
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
   await searchCase(created[1]);
   const openedText = await text();
-  const opened = openedText.includes(created[1]) && (openedText.includes("认领核查") || openedText.includes("办理状态"));
-  log("T11", "可打开新事项", opened, opened ? created[1] : openedText.slice(0, 180));
+  log("T11", "可打开新事项", openedText.includes(created[1]) && (openedText.includes("认领核查") || openedText.includes("核查")), openedText.includes(created[1]) ? created[1] : openedText.slice(0, 180));
   await clickText("button", "认领核查");
   await fillNote("已核对百分之九十六触发依据，开始核查。");
   await clickText("button", "确认认领核查");
   await new Promise((r) => setTimeout(r, 400));
-  log("T11", "认领后进入核查中", (await text()).includes("办理状态") && (await text()).includes("核查中"));
+  log("T11", "认领后进入核查中", (await state())?.risks.find((r) => r.id === created[1])?.status === "investigating");
+
+  await switchUser("二级单位A管理人员");
+  await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
+  await searchCase(created[1]);
+  const unitAText = await text();
+  log("T10", "单位A不能查看隔离测试事项明细", !unitAText.includes("隔离测试投资项目") || unitAText.includes("未找到") || unitAText.includes("无权"));
+
+  await switchUser("总部监管人员A");
+  await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
+  await searchCase(created[1]);
   await clickText("button", "核查确认需整改");
   await fillNote("核查确认该项目达到关注线，需要整改。");
   const measureHandle = await page.evaluateHandle(() => {
@@ -207,8 +262,7 @@ if (created) {
   if (measureInput) await measureInput.type("压降预计完工投资并复核概算执行");
   await clickText("button", "确认核查确认需整改");
   await new Promise((r) => setTimeout(r, 400));
-  const statusAfterConfirm = await page.evaluate((id) => JSON.parse(localStorage.getItem("cnooc-supervision-business-v16")).risks.find((r) => r.id === id)?.status, created[1]);
-  log("T11", "确认整改后进入整改中", statusAfterConfirm === "rectifying", statusAfterConfirm);
+  log("T11", "确认整改后进入整改中", (await state())?.risks.find((r) => r.id === created[1])?.status === "rectifying");
 
   await switchUser("三级单位A1经办人员");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
@@ -217,8 +271,7 @@ if (created) {
   await fillNote("已提交整改说明和合成佐证材料，申请复核。");
   await clickText("button", "确认提交整改并申请复核");
   await new Promise((r) => setTimeout(r, 400));
-  const statusAfterSubmit = await page.evaluate((id) => JSON.parse(localStorage.getItem("cnooc-supervision-business-v16")).risks.find((r) => r.id === id)?.status, created[1]);
-  log("T11", "提交后进入待复核", statusAfterSubmit === "pending_verification", statusAfterSubmit);
+  log("T11", "提交后进入待复核", (await state())?.risks.find((r) => r.id === created[1])?.status === "pending_verification");
 
   await switchUser("总部复核人员B");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
@@ -227,8 +280,7 @@ if (created) {
   await fillNote("整改说明不足，请补充压降测算依据。");
   await clickText("button", "确认复核退回");
   await new Promise((r) => setTimeout(r, 400));
-  const statusAfterReturn = await page.evaluate((id) => JSON.parse(localStorage.getItem("cnooc-supervision-business-v16")).risks.find((r) => r.id === id)?.status, created[1]);
-  log("T11", "退回后回到整改中", statusAfterReturn === "rectifying", statusAfterReturn);
+  log("T11", "退回后回到整改中", (await state())?.risks.find((r) => r.id === created[1])?.status === "rectifying");
 
   await switchUser("三级单位A1经办人员");
   await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
@@ -246,48 +298,93 @@ if (created) {
   await clickText("button", "确认复核通过");
   await new Promise((r) => setTimeout(r, 400));
   await shot("13-case-closed");
-  const statusAfterClose = await page.evaluate((id) => JSON.parse(localStorage.getItem("cnooc-supervision-business-v16")).risks.find((r) => r.id === id)?.status, created[1]);
-  log("T11", "复核通过后关闭", statusAfterClose === "closed", statusAfterClose);
+  log("T11", "复核通过后关闭", (await state())?.risks.find((r) => r.id === created[1])?.status === "closed");
   await switchUser("总部监管人员A");
 }
 
-// 资金/产权/国际隔离链路
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
+await page.waitForSelector('[data-testid="monitor-rule-select"]', { timeout: 8000 });
 await clickText("button", "写入重复付款测试凭证");
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
-await clickText("button", "正式运行重复付款规则");
+await page.waitForSelector('[data-testid="monitor-rule-select"]', { timeout: 8000 });
+await page.select('[data-testid="monitor-rule-select"]', "CASH-R05");
+await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 400));
-log("T12", "重复付款规则可正式运行", (await text()).includes("正式运行完成") || (await text()).includes("新增事项"));
+const cashRun = await state();
+const cashRisk = cashRun?.risks.find((r) => r.rule_id === "CASH-R05" && r.owner_org_id === "ORG-TEST" && r.status !== "excluded");
+log("T12", "重复付款规则可正式运行", Boolean(cashRisk), cashRisk?.id ?? "未生成事项");
+await clickText("button", "重复导入同一凭证");
+await clickText("button", "正式运行所选规则");
+await new Promise((r) => setTimeout(r, 400));
+const cashAgain = await state();
+log("T12", "重复导入同一凭证不新增第二笔事项", Boolean(cashAgain && cashRun && cashAgain.risks.filter((r) => r.rule_id === "CASH-R05" && r.owner_org_id === "ORG-TEST").length === cashRun.risks.filter((r) => r.rule_id === "CASH-R05" && r.owner_org_id === "ORG-TEST").length));
 
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
+await page.waitForSelector('[data-testid="monitor-rule-select"]', { timeout: 8000 });
 await clickText("button", "写入产权比对测试数据");
-await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
-await clickText("button", "正式运行产权一致性规则");
+await page.select('[data-testid="monitor-rule-select"]', "PTY-R01");
+await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 400));
-log("T13", "产权一致性规则可正式运行", (await text()).includes("正式运行完成") || (await text()).includes("新增事项"));
+log("T13", "产权一致性规则可正式运行", Boolean((await state())?.risks.some((r) => r.rule_id === "PTY-R01" && r.owner_org_id === "ORG-TEST")));
 
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
+await page.waitForSelector('[data-testid="monitor-rule-select"]', { timeout: 8000 });
 await clickText("button", "写入国际事件测试数据");
-await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
-await clickText("button", "正式运行国际事件规则");
+await page.select('[data-testid="monitor-rule-select"]', "INT-R01");
+await clickText("button", "正式运行所选规则");
 await new Promise((r) => setTimeout(r, 400));
-log("T14", "国际事件规则可正式运行", (await text()).includes("正式运行完成") || (await text()).includes("新增事项"));
+const intlRisk = (await state())?.risks.find((r) => r.rule_id === "INT-R01" && r.owner_org_id === "ORG-TEST");
+log("T14", "国际事件规则可正式运行", Boolean(intlRisk), intlRisk?.id ?? "");
+
+if (intlRisk) {
+  await page.goto(`${BASE}/supervision-workbench`, { waitUntil: "networkidle0" });
+  await searchCase(intlRisk.id);
+  await clickText("button", "认领核查");
+  await fillNote("已核对事件航线与项目敞口，开始核查。");
+  await clickText("button", "确认认领核查");
+  await clickText("button", "持续跟踪");
+  await fillNote("事件仍在影响期，转入持续跟踪。");
+  const dateInput = await page.$('input[type="date"]');
+  if (dateInput) {
+    await dateInput.click({ clickCount: 3 });
+    await dateInput.type("2026-07-07");
+  }
+  await clickText("button", "确认持续跟踪");
+  await new Promise((r) => setTimeout(r, 400));
+  log("T14", "国际事件可转入持续跟踪", (await state())?.risks.find((r) => r.id === intlRisk.id)?.status === "tracking");
+}
 
 await page.goto(`${BASE}/settings?tab=data`, { waitUntil: "networkidle0" });
 await clickText("button", "检查到期任务");
-log("T15", "可检查到期提醒", (await text()).includes("检查") || (await text()).includes("提醒"));
+log("T15", "可检查到期提醒", (await text()).includes("已按当前办理生效日检查") || (await text()).includes("检查到期任务"));
+
+if (created) {
+  await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
+  await page.select("#filter-asof", "2026-06-20").catch(() => {});
+  await new Promise((r) => setTimeout(r, 400));
+  log("T16", "历史截至日可返回当前办理", (await text()).includes("返回当前办理"));
+}
 
 await page.setViewport({ width: 1366, height: 768 });
 await page.goto(`${BASE}/fixed-asset-investment`, { waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 500));
 await shot("11-investment-1366");
 body = await text();
-log("T18", "1366 投资页可见五指标和环节", body.includes("在管投资项目数") && body.includes("储备谋划"));
+const visible1366 = await page.evaluate(() => {
+  const names = ["在管投资项目数", "投资计划执行率", "预计完工投资偏差率", "预计超概项目数", "重大资产低利用率净值占比", "储备谋划", "运营及后评价", "监管场景执行情况"];
+  return names.every((n) => document.body.innerText.includes(n)) && Boolean([...document.querySelectorAll("td, button")].find((e) => (e.textContent || "").includes("R01") || (e.textContent || "").includes("查看详情")));
+});
+log("T18", "1366 投资页可见五指标、八环节、执行概况和清单", visible1366, body.includes("R01") ? "可见事项" : "未见清单行");
 
 await page.setViewport({ width: 1920, height: 1080 });
 await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
 await shot("12-overview-1920");
 log("T18", "1920 总览可打开", (await text()).includes("综合总览"));
+
+await switchUser("配置管理员A");
+await page.goto(`${BASE}/settings?tab=rules`, { waitUntil: "networkidle0" });
+log("T17", "配置管理员可打开规则页", (await text()).includes("监测规则"));
+await switchUser("总部监管人员A");
 
 const unexpected = errors.filter((e) => !e.includes("React error #418"));
 log("T17", "无新增未捕获脚本错误", unexpected.length === 0, unexpected.slice(0, 3).join(" | ") || (errors.length ? "资金页既有水合提示仍在，基线 main 同样出现" : ""));
