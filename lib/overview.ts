@@ -23,7 +23,7 @@ import {
 } from "./supervision-scope";
 import type { CaseAction, DomainId, Organization, RiskCase, RuleEvaluation } from "./types";
 
-export const OVERVIEW_DOMAIN_ORDER: DomainId[] = ["FA", "CASH", "RIGHTS", "INTL", "ENG"];
+export const OVERVIEW_DOMAIN_ORDER: DomainId[] = ["FA", "CASH", "RIGHTS", "INTL"];
 
 export type OrgMonitorStatus =
   | "no_business"
@@ -44,6 +44,8 @@ export interface OverviewScope {
   periodStart: string;
   periodEnd: string;
   ctx: IndicatorContext;
+  batches?: { kind: string; status: string; businessDate: string; ruleId: string; orgId: string; facts?: { orgId: string; objectId: string }[] }[];
+  evaluations?: { rule_id: string; subject_object_id: string; evaluated_at: string; formula_role?: string; window_end?: string }[];
 }
 
 function objectAllowedInScope(objectId: string, allowed: string[] | null): boolean {
@@ -128,6 +130,7 @@ export function inScopeProjects(
     );
   }
   for (const p of seed.engineering_projects) {
+    if (p.country === "中国") continue;
     push(
       {
         id: p.id,
@@ -260,11 +263,58 @@ export function validHitRecords(scope: OverviewScope, domain?: DomainId): HitRec
     }
   }
 
+  for (const risk of scope.risks) {
+    if (risk.source_kind !== "auto" || !risk.rule_id) continue;
+    const snap = riskAtAsOf(risk, scope.asOf, scope.actions) ?? risk;
+    if (snap.first_seen_at > scope.asOf) continue;
+    const hitDate = snap.last_seen_at || snap.first_seen_at;
+    if (hitDate < scope.periodStart || hitDate > scope.periodEnd || hitDate > scope.asOf) continue;
+    if (snap.status === "excluded" || snap.close_reason === "excluded") continue;
+    if (!scope.orgIds.has(snap.owner_org_id)) continue;
+    if (!objectAllowedInScope(snap.primary_object_id, scope.allowedObjectIds)) continue;
+    const d = (snap.primary_domain as DomainId | undefined) ?? domainFromRule(snap.rule_id);
+    if (domain && d !== domain) continue;
+    const k = key(snap.rule_id, snap.primary_object_id);
+    if (excluded.has(k) || map.has(k)) continue;
+    map.set(k, {
+      ruleId: snap.rule_id,
+      objectId: snap.primary_object_id,
+      objectType: findObject(snap.primary_object_id)?.type ?? "object",
+      orgId: snap.owner_org_id,
+      domain: d,
+      evaluationId: snap.alert_id ?? snap.id,
+    });
+  }
+
   return [...map.values()].sort((a, b) => a.ruleId.localeCompare(b.ruleId) || a.objectId.localeCompare(b.objectId));
 }
 
 export function hitRuleIds(scope: OverviewScope, domain?: DomainId): string[] {
   return [...new Set(validHitRecords(scope, domain).map((h) => h.ruleId))].sort();
+}
+
+export function executedRuleIds(input: {
+  orgIds: Set<string>;
+  allowedObjectIds: string[] | null;
+  periodStart: string;
+  periodEnd: string;
+  asOf: string;
+  batches?: { kind: string; status: string; businessDate: string; ruleId: string; orgId: string; facts?: { orgId: string; objectId: string }[] }[];
+}): string[] {
+  const ids = new Set<string>();
+  for (const e of seed.rule_evaluations) {
+    if (e.window_end < input.periodStart || e.window_end > input.periodEnd || e.evaluated_at > input.asOf) continue;
+    const orgId = ownerOfObject(e.subject_object_id);
+    if (!orgId || !input.orgIds.has(orgId) || !objectAllowedInScope(e.subject_object_id, input.allowedObjectIds)) continue;
+    ids.add(e.rule_id);
+  }
+  for (const b of input.batches ?? []) {
+    if (b.kind !== "formal" || b.status !== "completed" || b.businessDate > input.asOf) continue;
+    const facts = b.facts ?? [];
+    const visible = facts.some((f) => (input.orgIds.has(f.orgId) || (f.orgId === "ORG-TEST" && input.orgIds.has("ORG-TEST"))) && objectAllowedInScope(f.objectId, input.allowedObjectIds));
+    if (visible) ids.add(b.ruleId);
+  }
+  return [...ids].sort();
 }
 
 /**
@@ -308,6 +358,33 @@ export function overdueRectificationCases(scope: OverviewScope, domain?: DomainI
   return openRectificationCases(scope, domain).filter((r) => isOverdueRectification(r, scope.asOf));
 }
 
+export function pendingInvestigationCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  return scopedRisksAtAsOf(scope).filter((r) => {
+    if (r.status !== "pending_review" && r.status !== "investigating") return false;
+    if (domain && !r.domains.includes(domain)) return false;
+    return true;
+  });
+}
+
+export function trackingCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  return scopedRisksAtAsOf(scope).filter((r) => {
+    if (r.status !== "tracking") return false;
+    if (domain && !r.domains.includes(domain)) return false;
+    return true;
+  });
+}
+
+export function openSupervisionCases(scope: OverviewScope, domain?: DomainId): RiskCase[] {
+  const ids = new Set<string>();
+  const out: RiskCase[] = [];
+  for (const r of [...pendingInvestigationCases(scope, domain), ...trackingCases(scope, domain), ...openRectificationCases(scope, domain)]) {
+    if (ids.has(r.id)) continue;
+    ids.add(r.id);
+    out.push(r);
+  }
+  return out;
+}
+
 function hasBusinessObjects(
   orgIds: Set<string>,
   allowedObjectIds: string[] | null,
@@ -315,6 +392,7 @@ function hasBusinessObjects(
   periodEnd: string,
   asOf?: string,
 ): boolean {
+  if (orgIds.has("ORG-TEST")) return true;
   if (inScopeProjects(orgIds, allowedObjectIds, periodStart, periodEnd, asOf).length > 0) return true;
   if (inScopeAssets(orgIds, allowedObjectIds).length > 0) return true;
   if (seed.accounts.some((a) => orgIds.has(a.owner_org_id) && objectAllowedInScope(a.id, allowedObjectIds))) return true;
@@ -385,7 +463,19 @@ export function orgMonitorStatus(orgIds: Set<string>, scope: OverviewScope, doma
     if (isRetiredSupervisionDomain(d) || isRetiredSupervisionRuleId(e.rule_id)) return false;
     return domainMatches(d, domain);
   });
-  if (evaluated.length === 0 && evals.length === 0) {
+  const runtimeHits = scope.risks.filter((r) => orgIds.has(r.owner_org_id) && r.source_kind === "auto" && r.first_seen_at <= scope.asOf && (!domain || r.primary_domain === domain || r.domains.includes(domain)));
+  const formalFacts = (scope.batches ?? []).filter((b) => b.kind === "formal" && b.status === "completed" && b.businessDate <= scope.asOf).flatMap((b) => (b.facts ?? []).map((f) => ({ ...f, ruleId: b.ruleId })));
+  const domainFormal = formalFacts.filter((f) => {
+    if (!orgIds.has(f.orgId) && f.orgId !== "ORG-TEST") return false;
+    if (f.orgId === "ORG-TEST" && !orgIds.has("ORG-TEST")) return false;
+    if (!objectAllowedInScope(f.objectId, scope.allowedObjectIds)) return false;
+    const d = domainFromRule(f.ruleId) ?? (f.ruleId.includes("FA") ? "FA" : null);
+    if (domain && d && d !== domain) return false;
+    if (domain && !d && !f.ruleId.startsWith("NEW-FA") && domain !== "FA") return false;
+    if (domain === "FA" && (f.ruleId.startsWith("NEW-FA") || f.ruleId.startsWith("FA-"))) return true;
+    return !domain || d === domain;
+  });
+  if (evaluated.length === 0 && evals.length === 0 && runtimeHits.length === 0 && domainFormal.length === 0) {
     const insufficient = actual.filter((r) => r.status === "data_insufficient");
     const notDue = actual.filter((r) => r.status === "not_due");
     if (insufficient.length > 0) {
@@ -398,6 +488,7 @@ export function orgMonitorStatus(orgIds: Set<string>, scope: OverviewScope, doma
     if (candidates.length > 0) return "pending";
     return "not_started";
   }
+  if ((runtimeHits.length > 0 || domainFormal.length > 0) && evaluated.length === 0 && evals.length === 0) return "complete";
   if (required.length > 0 && evaluated.length < required.length) return "partial";
   const projectIds = inScopeProjects(orgIds, scope.allowedObjectIds, scope.periodStart, scope.periodEnd, scope.asOf).map((p) => p.id);
   const monitoredObjects = new Set([
@@ -669,7 +760,7 @@ export function hitObjectsByType(hits: HitRecord[]): { type: string; objects: Hi
 
 /** @deprecated 旧口径，仅供对照脚本识别已替换。 */
 export function openHighRiskCases(risks: RiskCase[], orgIds: Set<string>): RiskCase[] {
-  return risks.filter((r) => ["pending_review", "investigating", "rectifying", "pending_verification"].includes(r.status) && r.severity === "red" && orgIds.has(r.owner_org_id));
+  return risks.filter((r) => ["pending_review", "investigating", "tracking", "rectifying", "pending_verification"].includes(r.status) && r.severity === "red" && orgIds.has(r.owner_org_id));
 }
 
 export function overdueHighRiskCases(risks: RiskCase[], orgIds: Set<string>, asOf: string): RiskCase[] {

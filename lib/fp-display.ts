@@ -99,6 +99,28 @@ const INPUT_LABELS: Record<string, string> = {
   exit_on: "退出／解约日",
   trade_name: "使用字号",
   permit: "许可证件",
+  eac: "预计完工投资",
+  budget: "有效批准概算",
+  ratio: "占概算比例",
+  ratio_pct: "占概算比例（%）",
+  deviation: "偏差率",
+  deviation_pct: "偏差率（%）",
+  overrun_wan: "预计超概金额",
+  attention_eac_ratio_gte: "关注下限",
+  red_eac_ratio_gt: "高风险线",
+  eac_complete: "完工预测是否完整",
+  payment_ids: "付款记录",
+  voucher_ids: "支付凭证",
+  contract_ids: "合同",
+  obligation_ids: "付款义务",
+  max_pct: "最高持股比例",
+  min_pct: "最低持股比例",
+  spread_pp: "来源差异",
+  comparison_tolerance_pp: "比对容差",
+  event_id: "事件",
+  route_ids: "航线",
+  exposure_ids: "敞口",
+  project_id: "项目",
 };
 
 const RELATION_LABELS: Record<string, string> = {
@@ -379,6 +401,19 @@ export function verificationRequirement(ruleId: string): string {
     return "对拥有治理权利的企业，核验章程约定席位、控股应派席位与实际到任情况。不能仅凭持股比例认定已控权或控制失效。";
   }
   const live = liveRule(ruleId) ?? liveRule(ruleId.replace("-S", "-R"));
+  const template = live?.executable_template ?? (typeof live?.draft_parameters?.executable_template === "string" ? live.draft_parameters.executable_template : "");
+  if (ruleId === "FA-R20-01" || template === "eac_ratio") {
+    return "同一项目、同一时点下，预计完工投资占有效批准概算的比例低于关注下限为未命中，达到关注下限且未超过高风险线为关注，超过高风险线为高风险。比例与偏差率分开计算。";
+  }
+  if (ruleId === "CASH-R05" || template === "duplicate_payment") {
+    return "按付款主体、交易对手和金额识别候选。同一凭证重复导入须去重。两笔相同金额不能直接认定重复支付，须人工核对合同义务。";
+  }
+  if (ruleId === "PTY-R01" || template === "holding_consistency") {
+    return "同一投资主体、被投资企业、有效日和快照日下，比对批准、登记和台账来源。差异严格大于容差才形成核对线索，不直接认定违规。";
+  }
+  if (ruleId === "INT-R01" || template === "event_route_exposure") {
+    return "事件处于有效影响期、影响航线与项目运输航线相交，且存在在执行敞口时，形成影响核查线索。关联不等于已确认受影响，也不等于实际损失。";
+  }
   const sub = liveSub(live?.primary_subscenario_id ?? ruleId.replace("-R", "-S"));
   return (sub?.description ?? live?.condition_description ?? "按已发布规则核验对象事实。").trim();
 }

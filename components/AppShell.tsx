@@ -4,14 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import React, { useMemo, useState } from "react";
 import { DOMAIN_META, INVESTMENT_NAV_ID, NAV_ITEMS, isInvestmentPath } from "@/lib/seed";
-import { can, canDomain, config, riskVisible } from "@/lib/config";
+import { can, canDomain, config } from "@/lib/config";
 import { useDemoStore } from "@/lib/store";
 import { Modal } from "@/components/ui";
-import { isOpen } from "@/lib/risks";
+import MessageBell from "@/components/MessageBell";
+import RiskCaseDrawer from "@/components/RiskCaseDrawer";
 import AiPanel, { AiToolbarButton, AiUiProvider } from "@/components/AiPanel";
 import FilterBar from "@/components/FilterBar";
 import {
-  IconBell,
   IconBrandMark,
   IconDoc,
   IconGear,
@@ -27,7 +27,6 @@ const PAGE_OWNS_FILTER = [
   "/international-business",
   "/funds",
   "/property-rights",
-  "/engineering-projects",
   "/supervision-workbench",
 ];
 
@@ -48,14 +47,18 @@ function breadcrumb(pathname: string): { parent: string; current: string } {
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { dirty, saveError, user, setUserId, configUsers, risks } = useDemoStore();
+  const { dirty, saveError, user, setUserId, configUsers } = useDemoStore();
   const [noticeOpen, setNoticeOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
+  const [messageRiskId, setMessageRiskId] = useState<string | null>(null);
+  const { runtime } = useDemoStore();
 
-  const pendingCount = useMemo(
-    () => risks.filter((r) => isOpen(r) && riskVisible(user, r)).length,
-    [risks, user],
-  );
+  const pendingCount = useMemo(() => {
+    const todos = runtime.todos ?? [];
+    return todos.filter(
+      (t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))),
+    ).length;
+  }, [user, runtime.todos]);
   const canInvestment = canDomain(user, "FA");
   const navItems = useMemo(
     () =>
@@ -83,22 +86,25 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         <ul className="reg-nav">
-          {navItems.map((item) => {
+          {navItems.map((item, index) => {
             const active = item.id === INVESTMENT_NAV_ID ? isInvestmentPath(pathname) : routeActive(pathname, item.route);
             const href = item.id === INVESTMENT_NAV_ID ? DOMAIN_META.FA.route : item.route;
             const Icon = NAV_ICONS[item.id] ?? NAV_ICONS.P00;
             return (
-              <li key={item.id}>
-                <Link
-                  href={href}
-                  className="reg-nav-link"
-                  aria-current={active ? "page" : undefined}
-                  data-testid={item.id === INVESTMENT_NAV_ID ? "nav-investment" : `nav-${item.id}`}
-                >
-                  <Icon size={18} />
-                  <span className="reg-nav-label" title={item.label}>{item.label}</span>
-                </Link>
-              </li>
+              <React.Fragment key={item.id}>
+                {index === 1 && <li className="reg-nav-group">专项领域</li>}
+                <li>
+                  <Link
+                    href={href}
+                    className="reg-nav-link"
+                    aria-current={active ? "page" : undefined}
+                    data-testid={item.id === INVESTMENT_NAV_ID ? "nav-investment" : `nav-${item.id}`}
+                  >
+                    <Icon size={18} />
+                    <span className="reg-nav-label" title={item.label}>{item.label}</span>
+                  </Link>
+                </li>
+              </React.Fragment>
             );
           })}
         </ul>
@@ -146,25 +152,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             >
               场景规则库
             </Link>
-            <Link
-              href="/supervision-workbench"
-              className="relative inline-flex items-center justify-center h-9 w-9 rounded-[8px] border border-line text-textsub hover:bg-tint hover:text-brand"
-              aria-label={`待办 ${pendingCount} 件`}
-            >
-              <IconBell size={18} />
-              {pendingCount > 0 && (
-                <span className="num absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-brand text-white text-[11px] flex items-center justify-center">
-                  {pendingCount}
-                </span>
-              )}
-            </Link>
-            <button
-              type="button"
-              className="h-9 px-3 rounded-[8px] border border-line text-[13px] text-textmain hover:bg-tint"
-              onClick={() => setNoticeOpen(true)}
-            >
-              {config.data_notice.entry_label}
-            </button>
+            <MessageBell onOpenRisk={setMessageRiskId} />
             <AiToolbarButton />
             <div className="relative">
               <button
@@ -237,6 +225,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       <AiPanel key={user?.id ?? "anon"} />
+      <RiskCaseDrawer riskId={messageRiskId} onClose={() => setMessageRiskId(null)} />
 
       <Modal open={noticeOpen} onClose={() => setNoticeOpen(false)} title="数据说明" width={640}>
         <p className="text-[14px] leading-6 text-textmain">{config.data_notice.text}</p>

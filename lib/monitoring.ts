@@ -3,6 +3,7 @@ import { coverageRows, phaseName, seed } from "./seed";
 import { getLiveConfig, isScenarioMonitoringActive, liveSub } from "./live-config";
 import {
   isOpen,
+  isOpenRectificationStatus,
   isOverdueRectification,
   isRectifiedClosedInPeriod,
   riskMatches,
@@ -163,8 +164,8 @@ export function computeFiveCounts(f: ScopeFilter, risks: RiskCase[]): FiveCounts
     if (f.scenarioId && !r.scenario_ids.includes(f.scenarioId)) continue;
     if (isOpen(r)) {
       openRiskIds.push(id);
-      if (isOverdueRectification(r, f.asOf)) overdueRiskIds.push(id);
     }
+    if (isOpenRectificationStatus(r.status) && isOverdueRectification(r, f.asOf)) overdueRiskIds.push(id);
     if (isRectifiedClosedInPeriod(r, f.periodStart, f.periodEnd, f.asOf)) {
       rectifiedClosedRiskIds.push(id);
     }

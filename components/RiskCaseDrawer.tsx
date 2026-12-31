@@ -14,6 +14,7 @@ import {
   Tabs,
   Tag,
   inputClass,
+  selectClass,
   textareaClass,
 } from "@/components/ui";
 import {
@@ -29,6 +30,7 @@ import { isRetiredScenarioId, isRetiredSupervisionDomain, visibleSupervisionDoma
 import { orgPath } from "@/lib/org";
 import { daysBetween, fmtDate } from "@/lib/format";
 import { isIndependentReviewer, objectAllowed, riskVisible } from "@/lib/config";
+import { eligibleRectifiers } from "@/lib/case-workflow";
 import { isScenarioMonitoringActive, liveRule } from "@/lib/live-config";
 import { draftsForRisk } from "@/lib/materials";
 import { allRuleEvaluations } from "@/lib/evaluations";
@@ -58,6 +60,11 @@ const ACTION_LABEL: Record<string, string> = {
   claim: "认领核查",
   confirm_rectification: "核查确认需整改",
   exclude: "核查排除",
+  start_tracking: "持续跟踪",
+  continue_tracking: "继续跟踪",
+  end_tracking: "结束跟踪",
+  recheck: "再核查",
+  assign: "分派办理",
   submit_rectification: "提交整改并申请复核",
   pass_verification: "复核通过",
   return_verification: "复核退回",
@@ -109,8 +116,16 @@ function optionsFor(r: RiskCase): ActionOption[] {
               needsMeasure: true,
               hint: "确认属实后进入整改中，需要填写整改措施、责任人与期限。",
             },
+            { kind: "start_tracking", label: "持续跟踪", hint: "填写原因、已有措施、跟踪人及下次核查日。跟踪中不计待核查，也不计整改完成。" },
             { kind: "exclude", label: "核查排除", hint: "确认为误报或有有效例外，事项关闭并记录排除原因，不计入未关闭数。" },
           ];
+    case "tracking":
+      return [
+        { kind: "recheck", label: "再核查", primary: true, hint: "回到核查中，继续核对最新情况。" },
+        { kind: "continue_tracking", label: "继续跟踪", hint: "更新下次核查日并保留跟踪记录。" },
+        { kind: "confirm_rectification", label: "确认需整改", needsMeasure: true, hint: "确认需整改后进入整改中，开始计入未关闭整改。" },
+        { kind: "end_tracking", label: "结束跟踪", hint: "风险解除须记录依据。跟踪结束不计为完成整改。" },
+      ];
     case "rectifying":
       return [
         {
@@ -192,12 +207,13 @@ function RiskCaseDrawerBody({
   onClose: () => void;
   sourceLabel?: string;
 }) {
-  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial } = useDemoStore();
+  const { riskById, actionsFor, act, addUrge, urges, filters, user, canCase, materialsFor, adoptMaterial, businessDate, configUsers } = useDemoStore();
   const [tab, setTab] = useState("overview");
   const [pending, setPending] = useState<ActionOption | null>(null);
   const [note, setNote] = useState("");
   const [measure, setMeasure] = useState("");
   const [responsible, setResponsible] = useState("");
+  const [rectifierUserId, setRectifierUserId] = useState("USER-A1");
   const [due, setDue] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -240,7 +256,7 @@ function RiskCaseDrawerBody({
   const visibleScenarios = risk.scenario_ids.filter((id) => !isRetiredScenarioId(id));
   const evidences = risk.evidence_ids.map((id) => evidenceById(id)).filter(Boolean);
   const ruleEvals = allRuleEvaluations().filter(
-    (e) => e.risk_ids.includes(risk.id) || (e.subject_object_id === risk.primary_object_id && e.rule_id === risk.rule_id),
+    (e) => e.risk_ids.includes(risk.id) && e.formula_role !== "trial" && e.evaluated_at <= filters.asOf,
   );
   const trialFallback =
     ruleEvals.length === 0
@@ -267,6 +283,10 @@ function RiskCaseDrawerBody({
       setFormError("确认需整改必须填写整改措施。");
       return;
     }
+    if (pending.kind === "confirm_rectification" && !eligibleRectifiers(risk, configUsers).some((u) => u.id === rectifierUserId)) {
+      setFormError("所选整改责任人无权查看或办理该事项，请改派有权人员。");
+      return;
+    }
     if (pending.kind === "submit_rectification" && risk.id === "R07" && !adoptedRect) {
       setFormError("提交整改前须先采用《付款审批控制核查及措施执行记录》，草稿不能自动当作已执行事实。");
       return;
@@ -279,17 +299,23 @@ function RiskCaseDrawerBody({
       setFormError("不能由原办理人自行复核。请切换总部复核人员B后办理。");
       return;
     }
-    act({
+    const result = act({
       riskId: risk.id,
       kind: pending.kind,
       actor: actorName,
       actorUserId: user?.id,
       note: note.trim(),
       measure: measure.trim() || undefined,
-      responsible: responsible.trim() || undefined,
+      responsible: pending.kind === "confirm_rectification" ? (configUsers.find((u) => u.id === rectifierUserId)?.name ?? responsible.trim()) : (responsible.trim() || undefined),
+      assigneeUserId: pending.kind === "confirm_rectification" ? rectifierUserId : undefined,
       dueDate: due || null,
+      nextDate: due || null,
       evidenceIds: risk.evidence_ids,
     });
+    if (!result.ok) {
+      setFormError(result.message);
+      return;
+    }
     setFlash(
       pending.kind === "pass_verification"
         ? "复核通过，事项已闭环。相关领域首页、场景表、指标与综合总览已同步更新。"
@@ -344,6 +370,10 @@ function RiskCaseDrawerBody({
             if (allowed && o.kind === "pass_verification" && risk.id === "R07" && !adoptedVerify) {
               deny = "请先在材料页采用复核记录后再通过";
             }
+            if (allowed && filters.asOf !== businessDate) {
+              allowed = false;
+              deny = "当前查看历史截至日，请返回当前办理后再操作";
+            }
             return (
               <Button
                 key={o.kind}
@@ -354,7 +384,13 @@ function RiskCaseDrawerBody({
                   setPending(o);
                   setNote("");
                   setMeasure(risk.rectification_plan?.measure ?? "");
-                  setResponsible(risk.rectification_plan?.responsible_display_name ?? actorName);
+                  setResponsible(risk.rectification_plan?.responsible_display_name ?? "三级单位A1经办人员");
+                  setRectifierUserId(
+                    risk.rectification_plan?.responsible_user_id ??
+                      eligibleRectifiers(risk, configUsers).find((u) => u.id === "USER-A1")?.id ??
+                      eligibleRectifiers(risk, configUsers).find((u) => u.id !== user?.id)?.id ??
+                      "",
+                  );
                   setDue(risk.rectification_plan?.due_date ?? risk.current_task_due_date ?? "");
                   setFormError(null);
                   setFlash(null);
@@ -430,17 +466,29 @@ function RiskCaseDrawerBody({
                   placeholder="例如：已核对概算批复与成本构成，确认预计完工投资超出有效概算，需要编制调整方案。"
                 />
               </Field>
+              {(pending.kind === "start_tracking" || pending.kind === "continue_tracking") && (
+                <Field label="下次核查日" required>
+                  <input type="date" className={inputClass} value={due} onChange={(e) => setDue(e.target.value)} />
+                </Field>
+              )}
               {pending.needsMeasure && (
                 <div className="grid sm:grid-cols-3 gap-x-4">
                   <Field label="整改措施" required>
                     <input className={inputClass} value={measure} onChange={(e) => setMeasure(e.target.value)} />
                   </Field>
-                  <Field label="责任人">
-                    <input
-                      className={inputClass}
-                      value={responsible}
-                      onChange={(e) => setResponsible(e.target.value)}
-                    />
+                  <Field label="整改责任人" required>
+                    <select
+                      className={selectClass}
+                      value={rectifierUserId}
+                      onChange={(e) => {
+                        setRectifierUserId(e.target.value);
+                        setResponsible(configUsers.find((u) => u.id === e.target.value)?.name ?? "");
+                      }}
+                    >
+                      {eligibleRectifiers(risk, configUsers).map((u) => (
+                        <option key={u.id} value={u.id}>{u.name}</option>
+                      ))}
+                    </select>
                   </Field>
                   <Field label="有效整改期限" hint="留空表示期限待确认，将标为待人工核查。">
                     <input

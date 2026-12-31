@@ -29,15 +29,19 @@ import type { DomainId, RiskCase } from "@/lib/types";
  */
 
 const VIEWS = [
+  { id: "mine", label: "我的待办" },
+  { id: "alerts", label: "预警记录" },
   { id: "pending", label: "待核查" },
+  { id: "tracking", label: "持续跟踪" },
   { id: "rectifying", label: "整改跟踪" },
   { id: "verification", label: "待复核" },
   { id: "done", label: "已办事项" },
+  { id: "all", label: "全部授权事项" },
 ];
 
 export default function WorkbenchPage() {
-  const { risks, actions, filters, user, urges, canAct } = useDemoStore();
-  const [view, setView] = useState("pending");
+  const { risks, actions, filters, user, urges, canAct, runtime } = useDemoStore();
+  const [view, setView] = useState("mine");
   const [domain, setDomain] = useState<DomainId | "all">("all");
   const [severity, setSeverity] = useState<"all" | "red" | "yellow">("all");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
@@ -51,24 +55,38 @@ export default function WorkbenchPage() {
 
   const base = useMemo(
     () =>
-      snapshotRisksAtAsOf(risks, filters.asOf, actions).filter(
-        (r) => orgIds.has(r.owner_org_id) && riskVisible(user, r) && caseRemainsInSupervisionScope(r),
+      snapshotRisksAtAsOf(risks, filters.asOf, actions, runtime.hitLogs ?? []).filter(
+        (r) => (orgIds.has(r.owner_org_id) || r.owner_org_id === "ORG-TEST") && riskVisible(user, r) && caseRemainsInSupervisionScope(r),
       ),
-    [risks, actions, filters.asOf, orgIds, user],
+    [risks, actions, filters.asOf, orgIds, user, runtime.hitLogs],
   );
 
   const byView = useMemo(() => {
     switch (view) {
+      case "mine": {
+        const todoIds = new Set(
+          (runtime.todos ?? [])
+            .filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? ""))))
+            .map((t) => t.riskId),
+        );
+        return base.filter((r) => todoIds.has(r.id));
+      }
+      case "alerts":
+        return base.filter((r) => (runtime.alerts ?? []).some((a) => a.riskId === r.id) || r.source_kind === "auto" || Boolean(r.rule_id));
       case "pending":
         return base.filter((r) => r.status === "pending_review" || r.status === "investigating");
+      case "tracking":
+        return base.filter((r) => r.status === "tracking");
       case "rectifying":
         return base.filter((r) => r.status === "rectifying");
       case "verification":
         return base.filter((r) => r.status === "pending_verification");
+      case "all":
+        return base;
       default:
         return base.filter((r) => r.status === "closed" || r.status === "excluded");
     }
-  }, [base, view]);
+  }, [base, view, runtime.todos, runtime.alerts, user?.id]);
 
   const rows = useMemo(
     () =>
@@ -84,10 +102,17 @@ export default function WorkbenchPage() {
   );
 
   const counts = {
+    mine: base.filter((r) => {
+      const todoIds = new Set((runtime.todos ?? []).filter((t) => t.status === "open" && (t.assigneeUserId === user?.id || (!t.assigneeUserId && t.candidateUserIds.includes(user?.id ?? "")))).map((t) => t.riskId));
+      return todoIds.has(r.id);
+    }).length,
+    alerts: (runtime.alerts ?? []).filter((a) => base.some((r) => r.id === a.riskId) && a.firstTriggeredAt <= filters.asOf).length,
     pending: base.filter((r) => r.status === "pending_review" || r.status === "investigating").length,
+    tracking: base.filter((r) => r.status === "tracking").length,
     rectifying: base.filter((r) => r.status === "rectifying").length,
     verification: base.filter((r) => r.status === "pending_verification").length,
     done: base.filter((r) => r.status === "closed" || r.status === "excluded").length,
+    all: base.length,
   };
 
   return (
@@ -144,8 +169,8 @@ export default function WorkbenchPage() {
         }
       >
         <div className="flex flex-wrap items-center gap-2 mb-3">
-          <input className={`${inputClass} w-[220px]`} placeholder="搜索事项编号、摘要或主对象" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className={`${selectClass} w-[170px]`} value={domain} onChange={(e) => setDomain(e.target.value as never)}>
+          <input className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" placeholder="搜索事项编号、摘要或主对象" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" value={domain} onChange={(e) => setDomain(e.target.value as never)}>
             <option value="all">全部主/关联领域</option>
             {Object.values(DOMAIN_META)
               .filter((m) => !isRetiredSupervisionDomain(m.id))
@@ -155,7 +180,7 @@ export default function WorkbenchPage() {
               </option>
             ))}
           </select>
-          <select className={`${selectClass} w-[130px]`} value={severity} onChange={(e) => setSeverity(e.target.value as never)}>
+          <select className="reg-compact-filter h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]" value={severity} onChange={(e) => setSeverity(e.target.value as never)}>
             <option value="all">全部等级</option>
             <option value="red">高风险</option>
             <option value="yellow">关注</option>

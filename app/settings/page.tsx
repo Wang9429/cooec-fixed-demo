@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import React, { Suspense } from "react";
 import { Tabs } from "@/components/ui";
 import PageHeader from "@/components/PageHeader";
+import FilterBar from "@/components/FilterBar";
 import { config } from "@/lib/config";
 import UsersTab from "@/components/settings/UsersTab";
 import ScenariosTab from "@/components/settings/ScenariosTab";
@@ -21,6 +22,7 @@ function SettingsBody() {
   return (
     <div className="space-y-4">
       <PageHeader title="系统配置" />
+      <FilterBar />
       <Tabs
         tabs={config.settings.tabs.map((t) => ({ id: t.id, label: t.label }))}
         value={tab}

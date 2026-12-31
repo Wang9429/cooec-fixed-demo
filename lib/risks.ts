@@ -4,6 +4,7 @@ import type { CaseAction, DomainId, RiskCase, RiskStatus } from "./types";
 export const OPEN_STATUSES: RiskStatus[] = [
   "pending_review",
   "investigating",
+  "tracking",
   "rectifying",
   "pending_verification",
 ];
@@ -12,6 +13,12 @@ export const OPEN_STATUSES: RiskStatus[] = [
 export const OPEN_RECTIFICATION_STATUSES: RiskStatus[] = ["rectifying", "pending_verification"];
 
 export const isOpen = (r: RiskCase) => OPEN_STATUSES.includes(r.status);
+
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 export function isOpenRectificationStatus(status: RiskStatus | null | undefined): boolean {
   return Boolean(status && OPEN_RECTIFICATION_STATUSES.includes(status));
@@ -22,6 +29,7 @@ export const severityLabel: Record<string, string> = { red: "高风险", yellow:
 export const statusLabel: Record<RiskStatus, string> = {
   pending_review: "待核查",
   investigating: "核查中",
+  tracking: "持续跟踪",
   rectifying: "整改中",
   pending_verification: "待复核",
   excluded: "已排除",
@@ -30,9 +38,18 @@ export const statusLabel: Record<RiskStatus, string> = {
 
 export const taskTypeLabel: Record<string, string> = {
   investigation: "核查",
+  tracking: "跟踪",
   rectification: "整改",
   verification: "复核",
 };
+
+export function isPendingInvestigation(status: RiskStatus): boolean {
+  return status === "pending_review" || status === "investigating";
+}
+
+export function isTracking(status: RiskStatus): boolean {
+  return status === "tracking";
+}
 
 /** 该事项是否已进入整改责任范围（有有效整改期限）。 */
 export function rectificationDueDate(r: RiskCase): string | null | undefined {
@@ -79,7 +96,6 @@ export function isRectifiedClosedInPeriod(
 ): boolean {
   if (r.status !== "closed") return false;
   if (r.close_reason !== "rectified") return false;
-  if ((r.reopened_count ?? 0) > 0) return false;
   const closed = r.verified_closed_at ?? r.closed_at;
   if (!closed) return false;
   if (closed > asOf) return false;
@@ -114,11 +130,100 @@ export function statusAtAsOf(r: RiskCase, asOf: string, actions: CaseAction[] = 
   return r.status;
 }
 
-export function riskAtAsOf(r: RiskCase, asOf: string, actions: CaseAction[] = seed.case_actions): RiskCase | null {
+function taskTypeForStatus(status: RiskStatus): RiskCase["current_task_type"] {
+  if (status === "tracking") return "tracking";
+  if (status === "rectifying") return "rectification";
+  if (status === "pending_verification") return "verification";
+  return "investigation";
+}
+
+export function riskAtAsOf(
+  r: RiskCase,
+  asOf: string,
+  actions: CaseAction[] = seed.case_actions,
+  hitLogs: { riskId: string; businessDate: string; severity: RiskCase["severity"]; ruleVersion?: string }[] = [],
+): RiskCase | null {
   const status = statusAtAsOf(r, asOf, actions);
   if (!status) return null;
-  if (status === r.status) return r;
-  return { ...r, status };
+  const relevant = actions
+    .filter((a) => a.risk_id === r.id && a.effective_date <= asOf)
+    .sort((a, b) => a.sequence - b.sequence || a.effective_date.localeCompare(b.effective_date));
+  const snap: RiskCase = { ...r, status, current_task_type: taskTypeForStatus(status) };
+  const hits = hitLogs
+    .filter((h) => h.riskId === r.id && h.businessDate <= asOf)
+    .sort((a, b) => a.businessDate.localeCompare(b.businessDate));
+  if (hits.length) {
+    const lastHit = hits[hits.length - 1];
+    snap.severity = lastHit.severity;
+    snap.last_seen_at = lastHit.businessDate;
+    if (lastHit.ruleVersion) snap.rule_version = lastHit.ruleVersion;
+  } else if (r.last_seen_at > asOf) {
+    snap.last_seen_at = r.first_seen_at <= asOf ? r.first_seen_at : r.last_seen_at;
+  }
+  const confirmed = relevant.some((a) => a.action === "confirm_rectification");
+  const submitted = relevant.some((a) => a.action === "submit_rectification");
+  const futureConfirm = actions.some((a) => a.risk_id === r.id && a.action === "confirm_rectification" && a.effective_date > asOf);
+  if (!confirmed && futureConfirm) {
+    snap.rectification_plan = undefined;
+    snap.investigation_conclusion = relevant.some((a) => a.action === "start_tracking") ? snap.investigation_conclusion : undefined;
+  }
+  if (!submitted && actions.some((a) => a.risk_id === r.id && a.action === "submit_rectification" && a.effective_date > asOf)) {
+    snap.rectification_completion_note = undefined;
+  }
+  const lastDue = [...relevant].reverse().find((a) => a.due_date)?.due_date;
+  if (lastDue) snap.current_task_due_date = lastDue;
+  else if (!confirmed && futureConfirm) {
+    snap.current_task_due_date = r.first_seen_at ? addDays(r.first_seen_at, 10) : snap.current_task_due_date;
+  }
+  if (status !== "closed" && status !== "excluded") {
+    snap.closed_at = null;
+    snap.close_reason = null;
+    snap.verified_at = null;
+    snap.verified_closed_at = null;
+    snap.verification_result = status === "rectifying" && relevant.some((a) => a.action === "return_verification") ? "returned" : null;
+  } else {
+    const closeAction = [...relevant].reverse().find((a) => a.to_status === "closed" || a.action === "pass_verification" || a.action === "exclude" || a.action === "end_tracking");
+    if (closeAction) {
+      snap.closed_at = closeAction.effective_date;
+      if (closeAction.action === "pass_verification") {
+        snap.close_reason = "rectified";
+        snap.verified_closed_at = closeAction.effective_date;
+        snap.verified_at = closeAction.effective_date;
+        snap.verification_result = "passed";
+      } else if (closeAction.action === "exclude") {
+        snap.close_reason = "excluded";
+      } else if (closeAction.action === "end_tracking") {
+        snap.close_reason = "tracking_ended";
+      }
+    }
+  }
+  const claim = [...relevant].reverse().find((a) => a.action === "claim" || a.action === "assign");
+  const confirm = [...relevant].reverse().find((a) => a.action === "confirm_rectification");
+  const submit = [...relevant].reverse().find((a) => a.action === "submit_rectification");
+  const ret = [...relevant].reverse().find((a) => a.action === "return_verification");
+  if (status === "investigating" || status === "pending_review" || status === "tracking") {
+    if (claim) {
+      snap.assignee_display_name = claim.actor;
+    }
+  }
+  if (status === "rectifying") {
+    snap.assignee_display_name = r.rectification_plan?.responsible_display_name ?? snap.assignee_display_name;
+    snap.assignee_user_id = r.rectification_plan?.responsible_user_id ?? snap.assignee_user_id;
+  }
+  if (status === "pending_verification") {
+    snap.assignee_user_id = "USER-HQ-REVIEW";
+    snap.assignee_display_name = "总部复核人员B";
+  }
+  if (status === "investigating" && claim && !confirm) {
+    snap.assignee_user_id = r.assignee_user_id && relevant.some((a) => a.action === "claim") ? (claim.actor.includes("总部监管") ? "USER-HQ-REG" : snap.assignee_user_id) : snap.assignee_user_id;
+  }
+  void submit;
+  void ret;
+  if (relevant.length === 0 && r.first_seen_at <= asOf && r.status !== status) {
+    snap.assignee_user_id = null;
+    snap.assignee_display_name = null;
+  }
+  return snap;
 }
 
 export function isOpenRectificationAt(r: RiskCase, asOf: string, actions: CaseAction[] = seed.case_actions): boolean {
@@ -132,10 +237,11 @@ export function snapshotRisksAtAsOf(
   risks: RiskCase[],
   asOf: string,
   actions: CaseAction[] = seed.case_actions,
+  hitLogs: { riskId: string; businessDate: string; severity: RiskCase["severity"]; ruleVersion?: string }[] = [],
 ): RiskCase[] {
   const out: RiskCase[] = [];
   for (const r of risks) {
-    const snap = riskAtAsOf(r, asOf, actions);
+    const snap = riskAtAsOf(r, asOf, actions, hitLogs);
     if (snap) out.push(snap);
   }
   return out;
@@ -214,7 +320,7 @@ export function riskMatches(r: RiskCase, f: RiskFilter): boolean {
   if (f.orgScope && !f.orgScope.has(r.owner_org_id)) return false;
   if (!f.domain) return true;
   const links = seed.risk_context_links.filter((l) => l.risk_id === r.id && l.domain === f.domain);
-  if (links.length === 0) return false;
+  if (links.length === 0) return r.domains.includes(f.domain);
   if (f.phaseId) {
     if (!links.some((l) => l.phase_ids.includes(f.phaseId as string))) return false;
   }

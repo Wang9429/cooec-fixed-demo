@@ -1,13 +1,14 @@
 import type { DomainId } from "./types";
 
-/** 本轮退出监管范围的领域。按领域标识判断，不按名称包含“股权”删除。 */
+/** 本轮退出独立监管页面的领域。按领域标识判断，不按名称关键字删除。 */
 export const RETIRED_SUPERVISION_DOMAIN: DomainId = "EQ";
+export const RETIRED_PAGE_DOMAINS: DomainId[] = ["EQ", "ENG"];
 
 export function isRetiredSupervisionDomain(domain: string | null | undefined): boolean {
-  return domain === RETIRED_SUPERVISION_DOMAIN;
+  return domain === "EQ" || domain === "ENG";
 }
 
-/** 领域数组里还有资金、产权等保留领域。单凭这一标记不能把股权投资内容留在统计里。 */
+/** 领域数组里还有投资、资金、产权、国际化等保留领域。单凭工程或股权标记不能把事项留在本版汇总。 */
 export function remainsInSupervisionScope(domains: readonly string[]): boolean {
   return domains.some((domain) => !isRetiredSupervisionDomain(domain));
 }
@@ -55,3 +56,6 @@ export function isRetiredSupervisionRuleId(id: string): boolean {
 export function visibleSupervisionDomains<T extends string>(domains: readonly T[]): T[] {
   return domains.filter((domain) => !isRetiredSupervisionDomain(domain));
 }
+
+/** 工程独立页退出后，专项领域只保留四个。 */
+export const ACTIVE_SPECIALTY_DOMAINS: DomainId[] = ["FA", "CASH", "RIGHTS", "INTL"];

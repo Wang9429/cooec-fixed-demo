@@ -17,7 +17,7 @@ import { isRunnableDrawerIndicator, runnableDrawerIndicators } from "@/lib/indic
 import { openCountForPhase, openCountForTopic } from "@/lib/monitoring";
 import { orgName } from "@/lib/org";
 import { authorizedObjectIds, canDomain, intersectOrgScope, riskVisible } from "@/lib/config";
-import { isOpen, isOverdueRectification, rectificationDueDate, statusLabel } from "@/lib/risks";
+import { isOpen, isOverdueRectification, rectificationDueDate, snapshotRisksAtAsOf, statusLabel } from "@/lib/risks";
 import { riskMatches } from "@/lib/risks";
 import { isRetiredScenarioId } from "@/lib/supervision-scope";
 import { fmtDate } from "@/lib/format";
@@ -89,9 +89,8 @@ export default function DomainPage({
   executionExtras?: (ctx: { phaseId: string | null; subtopicId: string | null; helpers: DomainHelpers }) => React.ReactNode;
 }) {
   const meta = DOMAIN_META[domain];
-  const { filters, risks, user, canAct, catalog } = useDemoStore();
+  const { filters, risks, actions, user, canAct, catalog, runtime } = useDemoStore();
   const [tab, setTab] = useState("overview");
-  const [extraPanel, setExtraPanel] = useState<null | "ledger" | "cases">(null);
   const [phaseId, setPhaseId] = useState<string | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
   const [subtopicId, setSubtopicId] = useState<string | null>(null);
@@ -102,7 +101,9 @@ export default function DomainPage({
   const [objectTab, setObjectTab] = useState("profile");
   const [scenarioId, setScenarioId] = useState<string | null>(null);
   const [scenarioSourceOpen, setScenarioSourceOpen] = useState(false);
-  const [riskFilter, setRiskFilter] = useState<"all" | "open" | "red" | "overdue">("all");
+  const [riskFilter, setRiskFilter] = useState<"all" | "open" | "red" | "overdue">("open");
+  const [homeTab, setHomeTab] = useState<"cases" | "scenarios" | "ledger">("cases");
+  const [caseQuery, setCaseQuery] = useState("");
 
   const orgIds = useMemo(
     () => intersectOrgScope(filters.orgId, filters.includeChildren, user),
@@ -139,8 +140,11 @@ export default function DomainPage({
   );
 
   const domainRisks = useMemo(
-    () => risks.filter((r) => riskVisible(user, r) && riskMatches(r, { domain, orgScope: orgIds })),
-    [risks, domain, orgIds, user],
+    () =>
+      snapshotRisksAtAsOf(risks, filters.asOf, actions, runtime.hitLogs ?? []).filter(
+        (r) => riskVisible(user, r) && riskMatches(r, { domain, orgScope: orgIds }),
+      ),
+    [risks, actions, filters.asOf, domain, orgIds, user, runtime.hitLogs],
   );
 
   const chevronItems: ChevronItem[] = useMemo(() => {
@@ -208,12 +212,20 @@ export default function DomainPage({
 
   const visibleRisks = useMemo(() => {
     return domainRisks.filter((r) => {
-      if (riskFilter === "open") return isOpen(r);
-      if (riskFilter === "red") return isOpen(r) && r.severity === "red";
-      if (riskFilter === "overdue") return isOpen(r) && isOverdueRectification(r, filters.asOf);
+      if (riskFilter === "open" && !isOpen(r)) return false;
+      if (riskFilter === "red" && !(isOpen(r) && r.severity === "red")) return false;
+      if (riskFilter === "overdue" && !(isOpen(r) && isOverdueRectification(r, filters.asOf))) return false;
+      if (phaseId) {
+        const link = seed.risk_context_links.find((l) => l.risk_id === r.id && l.domain === domain);
+        if (link?.primary_phase_id && link.primary_phase_id !== phaseId && !(link.phase_ids ?? []).includes(phaseId)) return false;
+      }
+      if (caseQuery.trim()) {
+        const q = caseQuery.trim().toLowerCase();
+        if (!`${r.id}${r.title}${r.primary_object_id}`.toLowerCase().includes(q)) return false;
+      }
       return true;
     });
-  }, [domainRisks, riskFilter, filters.asOf]);
+  }, [domainRisks, riskFilter, filters.asOf, phaseId, domain, caseQuery]);
 
   const allTabs = [
     { id: "overview", label: "监管总览" },
@@ -239,7 +251,7 @@ export default function DomainPage({
         <button
           className="text-[13px] text-brand hover:underline"
           onClick={() => {
-            if (lifecycleHome) setExtraPanel("cases");
+            if (lifecycleHome) setHomeTab("cases");
             else setTab("cases");
             setRiskFilter("open");
           }}
@@ -288,11 +300,46 @@ export default function DomainPage({
 
       {(lifecycleHome || tab === "overview") && (
         <div className="space-y-4">
-          <div className="reg-kpis-domain">
+          <div className={lifecycleHome ? "reg-kpi-strip" : "reg-kpis-domain"}>
             {shownKpiDefs.map((def) => {
               const m = computeIndicator(def, orgIds, ctx);
               const parts = formatMetricParts(def, m);
               const caption = formatKpiCaption(m, def);
+              if (lifecycleHome) {
+                const tone = metricTone(m);
+                return (
+                  <button
+                    key={def.id}
+                    type="button"
+                    onClick={() => setIndicatorId(def.id)}
+                    data-overlay-return={def.id}
+                    title={scopeLabel}
+                  >
+                    <div className="text-[13px] text-textsub leading-5">{def.name}</div>
+                    <div className="mt-1 flex items-end gap-1">
+                      <span
+                        className="num text-[28px] font-semibold leading-none"
+                        style={{ color: tone === "red" ? "var(--risk-red-fg)" : "var(--text-main)" }}
+                      >
+                        {parts.value}
+                      </span>
+                      {parts.unit === "%" && !String(parts.value).includes("%") ? (
+                        <span className="text-[16px] text-textsub mb-0.5">%</span>
+                      ) : parts.unit && parts.unit !== "%" && !String(parts.value).includes(parts.unit) ? (
+                        <span className="text-[13px] text-textsub mb-0.5">{parts.unit}</span>
+                      ) : null}
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[12px] text-textsub">
+                      {caption.compare ? (
+                        <span style={{ color: tone === "red" ? "var(--risk-red-fg)" : tone === "amber" ? "var(--risk-amber-fg)" : undefined }}>
+                          {tone === "red" ? "高风险" : tone === "amber" ? "关注" : ""} {caption.compare}
+                        </span>
+                      ) : null}
+                      {caption.dataState ? <span>{caption.dataState}</span> : null}
+                    </div>
+                  </button>
+                );
+              }
               return (
                 <KpiCard
                   key={def.id}
@@ -305,6 +352,7 @@ export default function DomainPage({
                   scopeLabel={scopeLabel}
                   onOpen={() => setIndicatorId(def.id)}
                   returnKey={def.id}
+                  compact
                 />
               );
             })}
@@ -436,47 +484,161 @@ export default function DomainPage({
 
           {!lifecycleHome && focusList}
 
-          <ScenarioExecutionPanel
-            domain={domain}
-            phaseId={flowMode === "phases" ? phaseId : null}
-            topicId={flowMode === "topics" ? topicId : null}
-            subtopicId={effectiveSubtopic}
-            orgIds={orgIds}
-            allowedObjectIds={allowedObjectIds}
-            scopeTitle={scopeTitle}
-            subtopicOptions={currentSubtopics}
-            onSubtopicChange={setSubtopicId}
-            onOpenRisk={setRiskId}
-            onOpenObject={setObjectId}
-            onOpenScenario={(id, source) => {
-              setScenarioSourceOpen(Boolean(source));
-              setScenarioId(id);
-            }}
-            expandRules={lifecycleHome}
-          />
+          {lifecycleHome && (
+            <ScenarioExecutionPanel
+              domain={domain}
+              phaseId={phaseId}
+              topicId={null}
+              subtopicId={effectiveSubtopic}
+              orgIds={orgIds}
+              allowedObjectIds={allowedObjectIds}
+              scopeTitle={scopeTitle}
+              subtopicOptions={currentSubtopics}
+              onSubtopicChange={setSubtopicId}
+              onOpenRisk={setRiskId}
+              onOpenObject={setObjectId}
+              onOpenScenario={(id, source) => {
+                setScenarioSourceOpen(Boolean(source));
+                setScenarioId(id);
+              }}
+              expandRules
+              homePart="stats"
+            />
+          )}
 
           {lifecycleHome && (
-            <div className="flex flex-wrap gap-2" data-testid="fa-inline-entries">
-              <button
-                type="button"
-                data-testid="fa-open-ledger"
-                className={`h-8 px-3 rounded-[6px] border text-[13px] ${extraPanel === "ledger" ? "border-brand bg-tint text-brand" : "border-line bg-surface text-textsub"}`}
-                onClick={() => setExtraPanel((current) => (current === "ledger" ? null : "ledger"))}
-              >
-                投资项目台账
-              </button>
-              <button
-                type="button"
-                data-testid="fa-open-cases"
-                className={`h-8 px-3 rounded-[6px] border text-[13px] ${extraPanel === "cases" ? "border-brand bg-tint text-brand" : "border-line bg-surface text-textsub"}`}
-                onClick={() => setExtraPanel((current) => (current === "cases" ? null : "cases"))}
-              >
-                监管事项
-              </button>
+            <div className="bg-surface border border-line rounded-[10px] shadow-[0_2px_10px_rgba(17,43,77,0.04)]">
+              <div className="reg-home-tabs px-3" role="tablist" aria-label="投资管理下区">
+                {[
+                  { id: "cases", label: "监管事项" },
+                  { id: "scenarios", label: "场景执行清单" },
+                  { id: "ledger", label: "投资项目台账" },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={homeTab === t.id}
+                    data-testid={t.id === "ledger" ? "fa-open-ledger" : t.id === "cases" ? "fa-open-cases" : "fa-open-scenarios"}
+                    onClick={() => setHomeTab(t.id as typeof homeTab)}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div className="p-4">
+                {homeTab === "scenarios" && (
+                  <ScenarioExecutionPanel
+                    domain={domain}
+                    phaseId={phaseId}
+                    topicId={null}
+                    subtopicId={effectiveSubtopic}
+                    orgIds={orgIds}
+                    allowedObjectIds={allowedObjectIds}
+                    scopeTitle={scopeTitle}
+                    subtopicOptions={currentSubtopics}
+                    onSubtopicChange={setSubtopicId}
+                    onOpenRisk={setRiskId}
+                    onOpenObject={setObjectId}
+                    onOpenScenario={(id, source) => {
+                      setScenarioSourceOpen(Boolean(source));
+                      setScenarioId(id);
+                    }}
+                    expandRules
+                    homePart="list"
+                  />
+                )}
+                {homeTab === "ledger" && ledger?.(helpers)}
+                {homeTab === "cases" && (
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2 mb-3">
+                      <input
+                        className="h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px] w-[220px]"
+                        placeholder="搜索事项、编号或对象"
+                        value={caseQuery}
+                        onChange={(e) => setCaseQuery(e.target.value)}
+                      />
+                      <select
+                        className="h-9 px-3 rounded-[8px] border border-line bg-surface text-[14px]"
+                        value={riskFilter}
+                        onChange={(e) => setRiskFilter(e.target.value as never)}
+                      >
+                        <option value="open">未关闭事项</option>
+                        <option value="all">全部事项</option>
+                        <option value="red">高风险</option>
+                        <option value="overdue">逾期整改</option>
+                      </select>
+                    </div>
+                    <DataTable
+                      rows={visibleRisks}
+                      rowKey={(r) => r.id}
+                      onRowClick={(r) => setRiskId(r.id)}
+                      empty="当前组织范围与筛选条件下没有监管事项。"
+                      pageSize={8}
+                      columns={[
+                        {
+                          key: "title",
+                          title: "监管事项 / 业务对象",
+                          minWidth: "240px",
+                          render: (r) => (
+                            <span>
+                              <span className="block text-textmain">{r.title}</span>
+                              <span className="num text-[12px] text-textsub">{r.id} · {r.primary_object_id}</span>
+                            </span>
+                          ),
+                        },
+                        { key: "sev", title: "风险等级", width: "96px", nowrap: true, render: (r) => <SeverityTag severity={r.severity} /> },
+                        { key: "org", title: "责任单位", width: "140px", render: (r) => orgName(r.owner_org_id) },
+                        { key: "status", title: "办理状态", width: "96px", nowrap: true, render: (r) => statusLabel[r.status] },
+                        {
+                          key: "due",
+                          title: "当前节点期限",
+                          width: "150px",
+                          render: (r) => (
+                            <span className="num">
+                              {fmtDate(r.current_task_due_date ?? rectificationDueDate(r))}
+                              {isOverdueRectification(r, filters.asOf) ? <Tag tone="red">逾期</Tag> : null}
+                            </span>
+                          ),
+                        },
+                        {
+                          key: "op",
+                          title: "操作",
+                          width: "88px",
+                          render: (r) => (
+                            <button type="button" className="text-brand text-[13px]" onClick={() => setRiskId(r.id)}>
+                              查看详情
+                            </button>
+                          ),
+                        },
+                      ]}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
-          {lifecycleHome && extraPanel === "ledger" && ledger?.(helpers)}
+          {!lifecycleHome && (
+            <ScenarioExecutionPanel
+              domain={domain}
+              phaseId={flowMode === "phases" ? phaseId : null}
+              topicId={flowMode === "topics" ? topicId : null}
+              subtopicId={effectiveSubtopic}
+              orgIds={orgIds}
+              allowedObjectIds={allowedObjectIds}
+              scopeTitle={scopeTitle}
+              subtopicOptions={currentSubtopics}
+              onSubtopicChange={setSubtopicId}
+              onOpenRisk={setRiskId}
+              onOpenObject={setObjectId}
+              onOpenScenario={(id, source) => {
+                setScenarioSourceOpen(Boolean(source));
+                setScenarioId(id);
+              }}
+            />
+          )}
+
           {lifecycleHome && executionExtras?.({ phaseId, subtopicId: effectiveSubtopic, helpers })}
 
           {!lifecycleHome && ledger?.(helpers)}
@@ -485,7 +647,7 @@ export default function DomainPage({
 
       {!lifecycleHome && tabs.map((t) => (tab === t.id ? <div key={t.id}>{t.render(helpers)}</div> : null))}
 
-      {(tab === "cases" || (lifecycleHome && extraPanel === "cases")) && (
+      {tab === "cases" && !lifecycleHome && (
         <div className="space-y-4">
         {lifecycleHome && focusList}
         <Card

@@ -54,10 +54,7 @@ export function CompactSparkline({
   return (
     <div className="mt-1.5" data-testid={`spark-${def.id}`} data-trend-chart="home">
       <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="overflow-visible" aria-hidden={false} role="img">
-        <title>
-          {spec.chartLabel}：
-          {usable.map((p) => `${p.label} ${formatPoint(def, p.value as number)}`).join("，")}
-        </title>
+        <title>{`${spec.chartLabel}：${usable.map((p) => `${p.label} ${formatPoint(def, p.value as number)}`).join("，")}`}</title>
         {segments(points).map((seg, i) => (
           <path
             key={i}

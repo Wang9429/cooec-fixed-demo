@@ -5,6 +5,8 @@ import { Button, Card, DataTable, Field, Modal, Notice, Tag, inputClass } from "
 import { objectAllowed } from "@/lib/config";
 import {
   blankRule,
+  copyExecutableRule,
+  EXECUTABLE_TEMPLATE_OPTIONS,
   nextRuleId,
   nextRuleVersion,
   ruleRuntimeKind,
@@ -34,7 +36,8 @@ import { ActionCell, FormDrawer, SaveBar, denyTitle, fieldClass } from "./shared
 type Mode = "view" | "edit" | "create" | null;
 
 export default function RulesTab() {
-  const { catalog, saveCatalog, canAct, user, risks, filters } = useDemoStore();
+  const { catalog, saveCatalog, canAct, user, risks, filters, runMonitor, runtime, businessDate } = useDemoStore();
+  const [runFlash, setRunFlash] = useState<string | null>(null);
   const canRead = canAct("config.rules.read") || canAct("config.rules.edit");
   const canEdit = canAct("config.rules.edit") || canAct("config.test");
   const canPublish = canAct("config.rules.publish");
@@ -137,7 +140,7 @@ export default function RulesTab() {
       at: new Date().toISOString(),
       operator: user?.name ?? "监管人员",
       scope: "授权范围内适用对象",
-      effective_date: filters.asOf,
+      effective_date: businessDate,
       parameters:
         rule.primary_subscenario_id === "CASH2-S039"
           ? cashS039ParamsForPublish(rule.draft_parameters)
@@ -204,19 +207,39 @@ export default function RulesTab() {
   return (
     <div className="space-y-3">
       {flash && <p className="text-[13px] text-textsub">{flash}</p>}
+      {runFlash && <p className="text-[13px] text-textmain">{runFlash}</p>}
       <Card
         title={`监测规则（${catalog.rules.length}）`}
         right={
-          <Button
-            variant="primary"
-            disabled={!canEdit}
-            title={denyTitle(canEdit, "新增规则")}
-            onClick={() =>
-              openForm(blankRule(nextRuleId("FA", catalog.rules), catalog.subscenarios.find((s) => s.domain === "FA")), "create")
-            }
-          >
-            新增规则
-          </Button>
+          <div className="flex items-center gap-2">
+            <select
+              className={`${inputClass} w-[200px]`}
+              defaultValue=""
+              disabled={!canEdit}
+              aria-label="从可执行模板复制"
+              onChange={(e) => {
+                const source = catalog.rules.find((r) => r.id === e.target.value);
+                if (!source) return;
+                openForm(copyExecutableRule(source, catalog.rules, catalog.subscenarios), "create");
+                e.target.value = "";
+              }}
+            >
+              <option value="">从可执行模板复制</option>
+              {EXECUTABLE_TEMPLATE_OPTIONS.map((t) => (
+                <option key={t.id} value={t.sourceRuleId}>{t.label}</option>
+              ))}
+            </select>
+            <Button
+              variant="primary"
+              disabled={!canEdit}
+              title={denyTitle(canEdit, "新增规则")}
+              onClick={() =>
+                openForm(blankRule(nextRuleId("FA", catalog.rules), catalog.subscenarios.find((s) => s.domain === "FA")), "create")
+              }
+            >
+              新增规则
+            </Button>
+          </div>
         }
       >
         <div className="mb-3">
@@ -311,9 +334,86 @@ export default function RulesTab() {
                 extra={
                   <>
                     {runtimeOf(draft) === "executable" || isFpTrial ? (
-                      <Button disabled={!canEdit} onClick={() => setTrialOpen(true)}>
+                      <Button
+                        disabled={!canEdit}
+                        onClick={() => {
+                          if (runtimeOf(draft) === "executable") {
+                            const res = runMonitor({
+                              ruleId: draft.id,
+                              ruleName: draft.name,
+                              params: draft.draft_parameters,
+                              ruleVersion: draft.version_id,
+                              published: Boolean(draft.published),
+                              enabled: draft.enabled,
+                              kind: "trial",
+                              orgId: filters.orgId,
+                              includeChildren: filters.includeChildren,
+                              periodStart: filters.periodStart,
+                              periodEnd: filters.periodEnd,
+                              sourceBatchId: `TRIAL-${draft.id}-${Date.now()}`,
+                              scenarioId: draft.primary_subscenario_id,
+                              domain: (catalog.subscenarios.find((s) => s.id === draft.primary_subscenario_id)?.domain as "FA") ?? "FA",
+                              template: draft.executable_template ?? (typeof draft.draft_parameters.executable_template === "string" ? draft.draft_parameters.executable_template : undefined),
+                            });
+                            setRunFlash(res.message);
+                          }
+                          setTrialOpen(true);
+                        }}
+                      >
                         试算
                       </Button>
+                    ) : null}
+                    {runtimeOf(draft) === "executable" ? (
+                      <>
+                        <Button
+                          disabled={!canEdit}
+                          onClick={() => {
+                            const res = runMonitor({
+                              ruleId: draft.id,
+                              ruleName: draft.name,
+                              params: draft.draft_parameters,
+                              ruleVersion: draft.version_id,
+                              published: Boolean(draft.published),
+                              enabled: draft.enabled,
+                              kind: "trial",
+                              orgId: filters.orgId,
+                              includeChildren: filters.includeChildren,
+                              periodStart: filters.periodStart,
+                              periodEnd: filters.periodEnd,
+                              sourceBatchId: `TRIAL-${draft.id}-${Date.now()}`,
+                              scenarioId: draft.primary_subscenario_id,
+                              domain: (catalog.subscenarios.find((s) => s.id === draft.primary_subscenario_id)?.domain as "FA") ?? "FA",
+                            });
+                            setRunFlash(res.message);
+                          }}
+                        >
+                          按当前数据试算
+                        </Button>
+                        <Button
+                          disabled={!canPublish}
+                          onClick={() => {
+                            const res = runMonitor({
+                              ruleId: draft.id,
+                              ruleName: draft.name,
+                              params: draft.published?.parameters ?? draft.draft_parameters,
+                              ruleVersion: draft.published?.version ?? draft.version_id,
+                              published: Boolean(draft.published),
+                              enabled: draft.enabled,
+                              kind: "formal",
+                              orgId: filters.orgId,
+                              includeChildren: filters.includeChildren,
+                              periodStart: filters.periodStart,
+                              periodEnd: filters.periodEnd,
+                              sourceBatchId: `FORMAL-${draft.id}-${draft.published?.version ?? "NA"}-${filters.orgId}`,
+                              scenarioId: draft.primary_subscenario_id,
+                              domain: (catalog.subscenarios.find((s) => s.id === draft.primary_subscenario_id)?.domain as "FA") ?? "FA",
+                            });
+                            setRunFlash(res.message);
+                          }}
+                        >
+                          立即执行
+                        </Button>
+                      </>
                     ) : null}
                     <Button
                       variant="primary"
@@ -386,6 +486,61 @@ export default function RulesTab() {
                 }
               />
             </Field>
+          ) : draft.id === "FA-R20-01" || draft.executable_template === "eac_ratio" || draft.draft_parameters.executable_template === "eac_ratio" || draft.draft_parameters.attention_eac_ratio_gte != null ? (
+            <>
+              <Field label="关注下限（占概算比例）" hint="例如 0.95 表示 95%。分级按该参数执行，展示四舍五入不改变判定。">
+                <input
+                  className={fieldClass() + " w-28"}
+                  type="number"
+                  step="0.01"
+                  disabled={readonly}
+                  value={draft.draft_parameters.attention_eac_ratio_gte ?? 0.95}
+                  onChange={(e) => setDraft({ ...draft, draft_parameters: { ...draft.draft_parameters, attention_eac_ratio_gte: Number(e.target.value) } })}
+                />
+              </Field>
+              <Field label="高风险线（超过该比例）" hint="例如 1 表示超过 100% 为高风险。">
+                <input
+                  className={fieldClass() + " w-28"}
+                  type="number"
+                  step="0.01"
+                  disabled={readonly}
+                  value={draft.draft_parameters.red_eac_ratio_gt ?? 1}
+                  onChange={(e) => setDraft({ ...draft, draft_parameters: { ...draft.draft_parameters, red_eac_ratio_gt: Number(e.target.value) } })}
+                />
+              </Field>
+            </>
+          ) : draft.id === "PTY-R01" || draft.executable_template === "holding_consistency" || draft.draft_parameters.comparison_tolerance_pp != null ? (
+            <Field label="持股比例容差（百分点）" hint="最大值减最小值须严格大于该容差才触发。样例容差不是法定阈值。">
+              <input
+                className={fieldClass() + " w-28"}
+                type="number"
+                step="0.01"
+                disabled={readonly}
+                value={draft.draft_parameters.comparison_tolerance_pp ?? 0.01}
+                onChange={(e) => setDraft({ ...draft, draft_parameters: { ...draft.draft_parameters, comparison_tolerance_pp: Number(e.target.value) } })}
+              />
+            </Field>
+          ) : draft.id === "CASH-R05" || draft.executable_template === "duplicate_payment" || draft.draft_parameters.executable_template === "duplicate_payment" ? (
+            <Field label="金额匹配容差（万元）" hint="0 表示金额必须一致。同一凭证重复导入会去重。">
+              <input
+                className={fieldClass() + " w-28"}
+                type="number"
+                step="0.01"
+                disabled={readonly}
+                value={draft.draft_parameters.amount_tolerance_wan ?? 0}
+                onChange={(e) => setDraft({ ...draft, draft_parameters: { ...draft.draft_parameters, amount_tolerance_wan: Number(e.target.value) } })}
+              />
+            </Field>
+          ) : draft.id === "INT-R01" || draft.executable_template === "event_route_exposure" || draft.draft_parameters.executable_template === "event_route_exposure" ? (
+            <Field label="事件影响窗口（天）" hint="事件日起算的有效影响期。航线不相交或敞口结束不触发。">
+              <input
+                className={fieldClass() + " w-28"}
+                type="number"
+                disabled={readonly}
+                value={draft.draft_parameters.event_window_days ?? 90}
+                onChange={(e) => setDraft({ ...draft, draft_parameters: { ...draft.draft_parameters, event_window_days: Number(e.target.value) } })}
+              />
+            </Field>
           ) : (
             <Field
               label="偏差率阈值（%）"
@@ -430,6 +585,27 @@ export default function RulesTab() {
         {!canBusiness && (
           <Notice tone="neutral">当前身份无业务数据权限，试算只使用独立测试样本，不读取总部或单位项目金额。</Notice>
         )}
+        {draft && runtimeOf(draft) === "executable" ? (
+          <DataTable
+            dense
+            rows={[...runtime.batches].reverse().find((b) => b.kind === "trial" && b.ruleId === draft.id)?.facts ?? []}
+            rowKey={(r) => r.objectId}
+            empty="请先保存草稿并试算。试算读取当前草稿参数，不写正式预警。"
+            columns={[
+              { key: "name", title: "对象", render: (r) => r.objectName },
+              { key: "formula", title: "计算过程", render: (r) => <span className="text-[12px] text-textsub">{r.formula}</span> },
+              { key: "reason", title: "判断", render: (r) => r.reason },
+              {
+                key: "hit",
+                title: "试算结果",
+                render: (r) =>
+                  r.outcome === "hit" ? <Tag tone={r.severity === "red" ? "red" : "amber"}>{r.severity === "red" ? "高风险" : "关注"}</Tag>
+                    : r.outcome === "clear" ? <Tag tone="green">未命中</Tag>
+                    : <Tag tone="amber">{r.outcome === "insufficient" ? "无法判断" : r.outcome}</Tag>,
+              },
+            ]}
+          />
+        ) : (
         <DataTable
           dense
           rows={trials}
@@ -458,6 +634,7 @@ export default function RulesTab() {
             },
           ]}
         />
+        )}
         <p className="text-[12px] text-textsub mt-2">试算不写回历史评估，也不改变未发布规则的业务运行结果。</p>
       </Modal>
 

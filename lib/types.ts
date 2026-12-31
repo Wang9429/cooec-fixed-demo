@@ -7,6 +7,7 @@ export type DomainId = "FA" | "EQ" | "INTL" | "CASH" | "RIGHTS" | "ENG";
 export type RiskStatus =
   | "pending_review"
   | "investigating"
+  | "tracking"
   | "rectifying"
   | "pending_verification"
   | "excluded"
@@ -324,6 +325,7 @@ export interface Exposure {
 export interface RectificationPlan {
   measure: string;
   responsible_display_name: string;
+  responsible_user_id?: string | null;
   due_date: string | null;
   progress_note?: string;
 }
@@ -346,12 +348,20 @@ export interface RiskCase {
   data_nature: string;
   responsible_role: string;
   assignee_display_name: string | null;
-  current_task_type: "investigation" | "rectification" | "verification";
+  current_task_type: "investigation" | "tracking" | "rectification" | "verification";
+  tracking_next_date?: string | null;
+  tracking_owner?: string | null;
+  assignee_user_id?: string | null;
+  rule_version?: string | null;
+  alert_id?: string | null;
+  source_kind?: "auto" | "manual";
+  hit_fingerprint?: string | null;
+  previous_risk_id?: string | null;
   rectification_plan?: RectificationPlan;
   exclusion_reason?: string;
   /** 以下为本地演示办理写入字段 */
   closed_at?: string | null;
-  close_reason?: "rectified" | "excluded" | null;
+  close_reason?: "rectified" | "excluded" | "tracking_ended" | null;
   verified_at?: string | null;
   verified_closed_at?: string | null;
   verification_result?: "passed" | "returned" | null;
@@ -380,6 +390,7 @@ export interface CaseAction {
   to_status?: RiskStatus;
   note: string;
   evidence_ids?: string[];
+  due_date?: string | null;
   effective_date: string;
   sequence: number;
   recorded_at: string;
@@ -469,7 +480,7 @@ export interface RuleEvaluation {
   period_end: string;
   window_start: string;
   window_end: string;
-  result: "hit" | "clear";
+  result: "hit" | "clear" | "insufficient" | "not_applicable" | "failed";
   rule_version: string;
   inputs: Record<string, unknown>;
   formula: string;

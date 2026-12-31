@@ -14,7 +14,6 @@ export const DOMAIN_OPTIONS: { id: DomainId; label: string }[] = [
   { id: "INTL", label: "国际化" },
   { id: "CASH", label: "资金" },
   { id: "RIGHTS", label: "产权" },
-  { id: "ENG", label: "工程" },
 ];
 
 export function omitRetiredSupervisionCatalog(catalog: CatalogPersist): CatalogPersist {
@@ -110,6 +109,8 @@ export interface CatalogRule {
   versions: RuleVersion[];
   runtime_capability?: RuntimeCapability;
   domain?: string;
+  executable_template?: string;
+  scope_org_id?: string;
 }
 
 export interface CatalogIndicator {
@@ -272,10 +273,48 @@ export function ruleRuntimeKind(r: CatalogRule, sub?: CatalogSubscenario | null)
   if (cap === "definition_only") return "definition_only";
   if (sub?.execution_mode === "professional_review_support") return "manual_review";
   if (r.id === config.rule_editor.new_rule_example.id) return "executable";
+  if (["FA-R20-01", "CASH-R05", "PTY-R01", "INT-R01"].includes(r.id)) return "executable";
+  if (r.executable_template || typeof r.draft_parameters.executable_template === "string" || typeof r.published?.parameters.executable_template === "string") {
+    return "executable";
+  }
+  if (typeof r.draft_parameters.attention_eac_ratio_gte === "number" || typeof r.published?.parameters.attention_eac_ratio_gte === "number") {
+    return "executable";
+  }
+  if (typeof r.draft_parameters.comparison_tolerance_pp === "number" || typeof r.published?.parameters.comparison_tolerance_pp === "number") {
+    return "executable";
+  }
   if (typeof r.draft_parameters.deviation_gt_pct === "number" || typeof r.published?.parameters.deviation_gt_pct === "number") {
     return "executable";
   }
   return "definition_only";
+}
+
+function ensureExecutableParams(rule: CatalogRule): CatalogRule {
+  const defaults: Record<string, ParamMap> = {
+    "FA-R20-01": { attention_eac_ratio_gte: 0.95, red_eac_ratio_gt: 1 },
+    "CASH-R05": { amount_tolerance_wan: 0 },
+    "PTY-R01": { comparison_tolerance_pp: 0.01, require_same_effective_date: 1 },
+    "INT-R01": { event_window_days: 90 },
+  };
+  const extra = defaults[rule.id];
+  const templates: Record<string, string> = {
+    "FA-R20-01": "eac_ratio",
+    "CASH-R05": "duplicate_payment",
+    "PTY-R01": "holding_consistency",
+    "INT-R01": "event_route_exposure",
+  };
+  if (!extra) return rule;
+  const draft = { ...extra, ...rule.draft_parameters, executable_template: templates[rule.id] };
+  const published = rule.published
+    ? { ...rule.published, parameters: { ...extra, ...rule.published.parameters, executable_template: templates[rule.id] } }
+    : rule.published;
+  return {
+    ...rule,
+    draft_parameters: draft,
+    published,
+    runtime_capability: "structured_executable",
+    executable_template: templates[rule.id],
+  };
 }
 
 export const RULE_RUNTIME_LABEL: Record<RuleRuntimeKind, string> = {
@@ -331,7 +370,7 @@ export function extractCatalog(): CatalogPersist {
       effective_date: r.effective_from ?? SEED_AS_OF,
       parameters: params,
     };
-    return {
+    const seeded = {
       id: r.id,
       name: r.name,
       primary_subscenario_id: r.primary_subscenario_id ?? "",
@@ -343,6 +382,7 @@ export function extractCatalog(): CatalogPersist {
       published,
       versions: [published],
     };
+    return ensureExecutableParams(seeded);
   });
   if (!rules.some((r) => r.id === config.rule_editor.new_rule_example.id)) {
     rules.push(exampleRule());
@@ -473,12 +513,12 @@ export function hydrateCatalog(raw: unknown): CatalogPersist {
         rule.status === "draft"
           ? { ...rule, ...seedRule, draft_parameters: { ...(seedRule.draft_parameters ?? {}), ...(rule.draft_parameters ?? {}) } }
           : rule;
-      return {
+      return ensureExecutableParams({
         ...upgraded,
         draft_parameters: { ...(upgraded.draft_parameters ?? {}) },
         versions: Array.isArray(upgraded.versions) ? upgraded.versions : [],
         published: upgraded.published ?? null,
-      };
+      });
     }),
     indicators: fillIndicatorDefaults(mergeById(base.indicators, r.indicators), base.indicators),
     ai: {
@@ -627,6 +667,14 @@ export function validateRule(r: CatalogRule, subs: CatalogSubscenario[], all: Ca
     if (typeof pct !== "number" || Number.isNaN(pct)) errors.deviation_gt_pct = "请填写数字阈值";
     else if (pct < 0 || pct > 100) errors.deviation_gt_pct = "偏差率阈值应在 0–100 之间";
   }
+  const attention = r.draft_parameters.attention_eac_ratio_gte;
+  const redLine = r.draft_parameters.red_eac_ratio_gt;
+  if (attention !== undefined || redLine !== undefined) {
+    const a = Number(attention ?? 0.95);
+    const red = Number(redLine ?? 1);
+    if (!Number.isFinite(a) || !Number.isFinite(red)) errors.attention_eac_ratio_gte = "关注下限和高风险线须为数字";
+    else if (a > red) errors.attention_eac_ratio_gte = `关注下限 ${a} 高于高风险线 ${red}，分级区间冲突`;
+  }
   if (r.primary_subscenario_id === "CASH2-S039") {
     const raw = r.draft_parameters.amount_tolerance_wan;
     const n = Number(raw ?? 0);
@@ -726,6 +774,49 @@ export function blankRule(id: string, sub: CatalogSubscenario | undefined): Cata
     draft_parameters: { deviation_gt_pct: 10 },
     published: null,
     versions: [],
+  };
+}
+
+export const EXECUTABLE_TEMPLATE_OPTIONS = [
+  { id: "eac_ratio", label: "投资执行超概算", sourceRuleId: "FA-R20-01", domain: "FA", params: { attention_eac_ratio_gte: 0.95, red_eac_ratio_gt: 1, executable_template: "eac_ratio" } },
+  { id: "duplicate_payment", label: "疑似重复付款", sourceRuleId: "CASH-R05", domain: "CASH", params: { amount_tolerance_wan: 0, executable_template: "duplicate_payment" } },
+  { id: "holding_consistency", label: "产权信息一致性", sourceRuleId: "PTY-R01", domain: "RIGHTS", params: { comparison_tolerance_pp: 0.01, require_same_effective_date: 1, executable_template: "holding_consistency" } },
+  { id: "event_route_exposure", label: "国际事件业务影响", sourceRuleId: "INT-R01", domain: "INTL", params: { event_window_days: 90, executable_template: "event_route_exposure" } },
+] as const;
+
+export function copyExecutableRule(
+  source: CatalogRule,
+  rules: CatalogRule[],
+  subscenarios: CatalogSubscenario[],
+): CatalogRule {
+  const template =
+    source.executable_template ??
+    (typeof source.draft_parameters.executable_template === "string" ? source.draft_parameters.executable_template : "") ??
+    EXECUTABLE_TEMPLATE_OPTIONS.find((t) => t.sourceRuleId === source.id)?.id ??
+    "";
+  const option = EXECUTABLE_TEMPLATE_OPTIONS.find((t) => t.id === template);
+  const domain = option?.domain ?? subscenarios.find((s) => s.id === source.primary_subscenario_id)?.domain ?? "FA";
+  const id = nextRuleId(domain, rules);
+  return {
+    id,
+    name: `${source.name}（隔离测试）`,
+    primary_subscenario_id: source.primary_subscenario_id,
+    condition_description: source.condition_description,
+    status: "draft",
+    enabled: false,
+    version_id: "DRAFT-1",
+    draft_parameters: {
+      ...(option?.params ?? {}),
+      ...source.draft_parameters,
+      executable_template: template,
+      scope_org_id: "ORG-TEST",
+    },
+    published: null,
+    versions: [],
+    runtime_capability: "structured_executable",
+    executable_template: template,
+    scope_org_id: "ORG-TEST",
+    domain,
   };
 }
 
