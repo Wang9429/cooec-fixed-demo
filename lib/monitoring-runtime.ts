@@ -44,6 +44,7 @@ export interface RunRequest {
   actor: RuntimeActor;
   orgId: string;
   includeChildren?: boolean;
+  ruleScopeOrgId?: string;
   periodStart: string;
   periodEnd: string;
   sourceBatchId: string;
@@ -96,7 +97,9 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
   const isolated = runtime.isolated;
   const useIsolated = req.orgId === "ORG-TEST";
   const withIsolated = includeIsolated(req.orgId);
-  const inScope = (orgId: string) => orgAllowed(orgId, req.orgId, isolated, req.includeChildren);
+  const inScope = (orgId: string) =>
+    orgAllowed(orgId, req.orgId, isolated, req.includeChildren) &&
+    (!req.ruleScopeOrgId || req.ruleScopeOrgId === "all" || orgAllowed(orgId, req.ruleScopeOrgId, isolated, true));
 
   if (template === "eac_ratio") {
     const seedProjects = useIsolated
@@ -317,7 +320,7 @@ export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: Ru
     return { bundle, batch: failBatch(req, runtime, collected.error), error: collected.error };
   }
 
-  const batchKey = `${req.kind}|${req.sourceBatchId}|${req.ruleId}|${req.ruleVersion}|${req.orgId}`;
+  const batchKey = `${req.kind}|${req.sourceBatchId}|${req.ruleId}|${req.ruleVersion}|${req.orgId}|${req.includeChildren ? "desc" : "self"}`;
   if (req.kind === "formal" && runtime.submittedBatchKeys.includes(batchKey)) {
     const prev = [...runtime.batches].reverse().find((b) => b.kind === "formal" && b.sourceBatchId === req.sourceBatchId && b.ruleId === req.ruleId);
     return {

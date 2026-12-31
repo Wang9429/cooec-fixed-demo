@@ -46,8 +46,14 @@ export function sourceBatchIdFor(input: {
   periodStart: string;
   periodEnd: string;
   businessDate?: string;
+  includeChildren?: boolean;
   savedBatchKey?: string;
 }): string {
   const stamp = input.savedBatchKey || input.businessDate || "nodate";
-  return `SRC-${input.ruleId}-${input.ruleVersion}-${input.orgId}-${input.periodStart}-${input.periodEnd}-${stamp}-${input.dataFingerprint}`;
+  const scope = `${input.orgId}-${input.includeChildren ? "desc" : "self"}`;
+  return `SRC-${input.ruleId}-${input.ruleVersion}-${scope}-${input.periodStart}-${input.periodEnd}-${stamp}-${input.dataFingerprint}`;
+}
+
+export function templateSourceKey(isolated: IsolatedDataset | null | undefined, ruleId: string, template?: string | null): string {
+  return isolatedDataFingerprint(isolated, ruleId, template);
 }

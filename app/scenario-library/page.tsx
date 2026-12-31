@@ -190,13 +190,13 @@ export default function ScenarioLibraryPage() {
               if (!canAct("business.export") && !canAct("config.export")) return;
               downloadCsv(
                 "监管场景清单.csv",
-                ["场景ID", "领域", "监管子场景", "一级监管场景", "纳入方式", "主归属阶段", "来源工作表", "来源行号", "关联指标"],
+                ["场景ID", "领域", "监管子场景", "一级监管场景", "执行方式", "主归属阶段", "来源工作表", "来源行号", "关联指标"],
                 (tab === "scenarios" ? catalogRows : []).map((s) => [
                   s.id,
                   DOMAIN_META[s.domain as keyof typeof DOMAIN_META]?.label ?? s.domain,
                   s.name,
                   liveCatalog.groups.find((g) => g.id === s.parent_id)?.name ?? s.parent_id,
-                  s.execution_mode,
+                  s.execution_mode === "structured_automatic" ? "自动监测" : s.execution_mode === "rule_ai_human" ? "规则辅助人工" : s.execution_mode === "professional_review_support" ? "专业核查支持" : s.execution_mode,
                   phaseName(s.primary_phase_id),
                   "当前配置",
                   "",
@@ -285,7 +285,7 @@ export default function ScenarioLibraryPage() {
               },
               {
                 key: "adoption",
-                title: "纳入方式",
+                title: "执行方式",
                 width: "116px",
                 render: (s) => <Tag tone="brand">{s.execution_mode === "structured_automatic" ? "自动监测" : s.execution_mode === "rule_ai_human" ? "规则辅助人工" : s.execution_mode === "professional_review_support" ? "专业核查支持" : s.execution_mode}</Tag>,
               },

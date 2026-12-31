@@ -159,6 +159,27 @@ export default function MonitorOps() {
           setFlash("已写入国际事件测试数据。");
         }}>写入国际事件测试数据</Button>
         <Button disabled={!canRun} onClick={() => { checkReminders(); setFlash("已按当前办理生效日检查临期、到期和逾期提醒。同一周期不会重复发送。"); }}>检查到期任务</Button>
+        <Button
+          disabled={!canRun}
+          onClick={() => {
+            saveIsolated({
+              ...isolated,
+              holdings: ["批准", "工商", "台账"].map((source_type, i) => ({
+                id: `H-TEST-${i}`,
+                source_type,
+                investor_id: "LE-TEST",
+                investee_id: "JV-TEST",
+                owner_org_id: "ORG-TEST",
+                effective_date: holdingDate,
+                snapshot_date: businessDate,
+                pct: i === 2 ? Number(holdingC) : 60,
+              })),
+            });
+            setFlash("已保存产权测试数据。");
+          }}
+        >
+          保存产权测试数据
+        </Button>
       </div>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
         <Field label="台账持股比例">

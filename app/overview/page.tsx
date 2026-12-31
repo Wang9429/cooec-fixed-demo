@@ -18,7 +18,7 @@ import { orgName, orgUnitTypeLabel, orgById, orgFilterCaption, ROOT_ORG_ID } fro
 import { authorizedObjectIds, authorizedOrgIds, can, canDomain, intersectOrgScope, riskVisible } from "@/lib/config";
 import { liveRuleLabel } from "@/lib/live-config";
 import { findObject } from "@/lib/objects";
-import { statusLabel } from "@/lib/risks";
+import { snapshotRisksAtAsOf, statusLabel } from "@/lib/risks";
 import { fmtAmountSmart } from "@/lib/format";
 import { useDemoStore } from "@/lib/store";
 import type { DomainId, RiskCase } from "@/lib/types";
@@ -40,6 +40,7 @@ import {
   pendingInvestigationCases,
   trackingCases,
   relatedObjects,
+  executedRuleIds,
   showsHitCount,
   validHitRecords,
   type DomainCardModel,
@@ -132,8 +133,9 @@ export default function OverviewPage() {
       periodStart: filters.periodStart,
       periodEnd: filters.periodEnd,
       ctx,
+      batches: runtime.batches ?? [],
     }),
-    [orgIds, authOrgs, ctx, visibleRisks, actions, filters.asOf, filters.periodStart, filters.periodEnd],
+    [orgIds, authOrgs, ctx, visibleRisks, actions, filters.asOf, filters.periodStart, filters.periodEnd, runtime.batches],
   );
 
   const unitRows = useMemo(() => managedOrganizations(orgIds), [orgIds]);
@@ -158,16 +160,19 @@ export default function OverviewPage() {
       ),
     [runtime.alerts, filters.periodStart, filters.periodEnd, filters.asOf, orgIds],
   );
-  const executedRuleCount = useMemo(() => {
-    const ids = new Set<string>();
-    for (const e of seed.rule_evaluations) {
-      if (e.window_end >= filters.periodStart && e.window_end <= filters.periodEnd && e.evaluated_at <= filters.asOf) ids.add(e.rule_id);
-    }
-    for (const b of runtime.batches ?? []) {
-      if (b.kind === "formal" && b.status === "completed" && b.businessDate <= filters.asOf && (orgIds.has(b.orgId) || b.orgId === "ORG-HQ")) ids.add(b.ruleId);
-    }
-    return ids.size;
-  }, [runtime.batches, filters.periodStart, filters.periodEnd, filters.asOf, orgIds]);
+  const executedRules = useMemo(
+    () =>
+      executedRuleIds({
+        orgIds,
+        allowedObjectIds: overviewScope.allowedObjectIds,
+        periodStart: filters.periodStart,
+        periodEnd: filters.periodEnd,
+        asOf: filters.asOf,
+        batches: runtime.batches ?? [],
+      }),
+    [runtime.batches, filters.periodStart, filters.periodEnd, filters.asOf, orgIds, overviewScope.allowedObjectIds],
+  );
+  const executedRuleCount = executedRules.length;
   const monitoredScenarioCount = useMemo(() => {
     const ids = new Set<string>();
     for (const row of seed.scenario_monitoring_coverage) {
@@ -213,7 +218,8 @@ export default function OverviewPage() {
     if (caseScope.mode === "overdue-rectification")
       return overdueRectificationCases(scoped(caseScope.orgIds), caseScope.domain);
     if (caseScope.mode === "completed-rectification") return completedRectificationCases(scoped(caseScope.orgIds));
-    return caseScope.ids.map((id) => visibleRisks.find((r) => r.id === id)).filter((r): r is RiskCase => Boolean(r));
+    const snaps = snapshotRisksAtAsOf(visibleRisks, filters.asOf, actions, runtime.hitLogs ?? []);
+    return caseScope.ids.map((id) => snaps.find((r) => r.id === id)).filter((r): r is RiskCase => Boolean(r));
   })();
 
   const objectOrgIds = objectScope && "orgIds" in objectScope ? objectScope.orgIds : orgIds;
@@ -681,10 +687,7 @@ export default function OverviewPage() {
         width={720}
       >
         <ul className="space-y-1 text-[13px]">
-          {[...new Set([
-            ...seed.rule_evaluations.filter((e) => e.window_end >= filters.periodStart && e.window_end <= filters.periodEnd && e.evaluated_at <= filters.asOf).map((e) => e.rule_id),
-            ...(runtime.batches ?? []).filter((b) => b.kind === "formal" && b.status === "completed" && b.businessDate <= filters.asOf).map((b) => b.ruleId),
-          ])].sort().map((id) => (
+          {executedRules.map((id) => (
             <li key={id}>{id}</li>
           ))}
         </ul>

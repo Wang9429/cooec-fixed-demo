@@ -162,14 +162,17 @@ export function riskAtAsOf(
   }
   const confirmed = relevant.some((a) => a.action === "confirm_rectification");
   const submitted = relevant.some((a) => a.action === "submit_rectification");
-  if (!confirmed) {
+  const futureConfirm = actions.some((a) => a.risk_id === r.id && a.action === "confirm_rectification" && a.effective_date > asOf);
+  if (!confirmed && futureConfirm) {
     snap.rectification_plan = undefined;
     snap.investigation_conclusion = relevant.some((a) => a.action === "start_tracking") ? snap.investigation_conclusion : undefined;
   }
-  if (!submitted) snap.rectification_completion_note = undefined;
+  if (!submitted && actions.some((a) => a.risk_id === r.id && a.action === "submit_rectification" && a.effective_date > asOf)) {
+    snap.rectification_completion_note = undefined;
+  }
   const lastDue = [...relevant].reverse().find((a) => a.due_date)?.due_date;
   if (lastDue) snap.current_task_due_date = lastDue;
-  else if (!confirmed && r.rectification_plan) {
+  else if (!confirmed && futureConfirm) {
     snap.current_task_due_date = r.first_seen_at ? addDays(r.first_seen_at, 10) : snap.current_task_due_date;
   }
   if (status !== "closed" && status !== "excluded") {
@@ -234,10 +237,11 @@ export function snapshotRisksAtAsOf(
   risks: RiskCase[],
   asOf: string,
   actions: CaseAction[] = seed.case_actions,
+  hitLogs: { riskId: string; businessDate: string; severity: RiskCase["severity"]; ruleVersion?: string }[] = [],
 ): RiskCase[] {
   const out: RiskCase[] = [];
   for (const r of risks) {
-    const snap = riskAtAsOf(r, asOf, actions);
+    const snap = riskAtAsOf(r, asOf, actions, hitLogs);
     if (snap) out.push(snap);
   }
   return out;

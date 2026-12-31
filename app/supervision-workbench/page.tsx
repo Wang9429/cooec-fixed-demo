@@ -55,10 +55,10 @@ export default function WorkbenchPage() {
 
   const base = useMemo(
     () =>
-      snapshotRisksAtAsOf(risks, filters.asOf, actions).filter(
+      snapshotRisksAtAsOf(risks, filters.asOf, actions, runtime.hitLogs ?? []).filter(
         (r) => (orgIds.has(r.owner_org_id) || r.owner_org_id === "ORG-TEST") && riskVisible(user, r) && caseRemainsInSupervisionScope(r),
       ),
-    [risks, actions, filters.asOf, orgIds, user],
+    [risks, actions, filters.asOf, orgIds, user, runtime.hitLogs],
   );
 
   const byView = useMemo(() => {

@@ -344,6 +344,14 @@ const DEFAULT_FILTERS: GlobalFilters = {
 export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   const snap = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const [filters, setFiltersState] = useState<GlobalFilters>(DEFAULT_FILTERS);
+  React.useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem("cnooc-supervision-filters-v16");
+      if (raw) setFiltersState({ ...DEFAULT_FILTERS, ...JSON.parse(raw) });
+    } catch {
+      /* 会话筛选不可用时保持默认范围 */
+    }
+  }, []);
 
   const user = snap.config.users.find((u) => u.id === snap.state.userId) ?? userById(snap.state.userId);
 
@@ -441,7 +449,15 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
   }, [resetBusiness]);
 
   const setFilters = useCallback((f: Partial<GlobalFilters>) => {
-    setFiltersState((cur) => ({ ...cur, ...f }));
+    setFiltersState((cur) => {
+      const next = { ...cur, ...f };
+      try {
+        sessionStorage.setItem("cnooc-supervision-filters-v16", JSON.stringify(next));
+      } catch {
+        /* 会话筛选写入失败时仍保留本次页面范围 */
+      }
+      return next;
+    });
   }, []);
 
   const setRole = useCallback((r: RoleId) => {
@@ -536,15 +552,14 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       },
       saveIsolated: (data: IsolatedDataset) => {
         const cur = snapshot.state;
-        const savedBatchKey = `${cur.runtime.businessDate}|${JSON.stringify({
-          projects: data.projects,
-          payments: data.payments,
-          holdings: data.holdings,
-          events: data.events,
-          exposures: data.exposures,
-          projectRoutes: data.projectRoutes,
-        })}`;
-        writeState({ ...cur, runtime: { ...cur.runtime, isolated: { ...data, savedBatchKey } } });
+        const prev = cur.runtime.isolated;
+        const revisions = { ...(prev?.sourceRevisions ?? {}) };
+        for (const template of ["eac_ratio", "duplicate_payment", "holding_consistency", "event_route_exposure"] as const) {
+          const before = isolatedDataFingerprint(prev, "RULE", template);
+          const after = isolatedDataFingerprint(data, "RULE", template);
+          if (before !== after) revisions[template] = (revisions[template] ?? 0) + 1;
+        }
+        writeState({ ...cur, runtime: { ...cur.runtime, isolated: { ...data, sourceRevisions: revisions } } });
       },
       runMonitor: (input) => {
         const cur = snapshot.state;
@@ -557,7 +572,12 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
           effective?.parameters ?? rule?.published?.parameters ?? input.params,
         );
         const version = input.kind === "trial" ? `DRAFT-${rule?.version_id ?? "V0"}` : (effective?.version ?? rule?.published?.version ?? input.ruleVersion);
-        const fingerprint = isolatedDataFingerprint(cur.runtime.isolated, input.ruleId, input.template ?? rule?.executable_template);
+        const template =
+          input.template ??
+          rule?.executable_template ??
+          templateFromParams(params) ??
+          templateOfRule(input.ruleId);
+        const fingerprint = isolatedDataFingerprint(cur.runtime.isolated, input.ruleId, template);
         const sourceBatchId = input.sourceBatchId.startsWith("SRC-")
           ? input.sourceBatchId
           : sourceBatchIdFor({
@@ -568,20 +588,17 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
               periodStart: input.periodStart,
               periodEnd: input.periodEnd,
               businessDate: cur.runtime.businessDate,
-              savedBatchKey: cur.runtime.isolated?.savedBatchKey,
+              includeChildren: input.includeChildren,
+              savedBatchKey: `${fingerprint}|r${cur.runtime.isolated?.sourceRevisions?.[template ?? ""] ?? 0}`,
             });
-        const template =
-          input.template ??
-          rule?.executable_template ??
-          templateFromParams(params) ??
-          templateOfRule(input.ruleId);
         const scopedOrg = rule?.scope_org_id ?? (typeof params.scope_org_id === "string" ? params.scope_org_id : undefined);
         const result = trialOrRun(
           { runtime: cur.runtime, risks: cur.risks, actions: cur.actions },
           {
             ...input,
             sourceBatchId,
-            orgId: scopedOrg === "ORG-TEST" ? "ORG-TEST" : input.orgId,
+            orgId: input.orgId,
+            ruleScopeOrgId: scopedOrg,
             params,
             ruleVersion: version,
             published: Boolean(effective) && rule?.status === "published",

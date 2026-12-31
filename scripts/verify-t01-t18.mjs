@@ -82,7 +82,7 @@ async function fillNote(textValue) {
 }
 
 await page.goto(`${BASE}/overview`, { waitUntil: "networkidle0" });
-await page.evaluate(() => localStorage.clear());
+await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
 await page.reload({ waitUntil: "networkidle0" });
 await new Promise((r) => setTimeout(r, 800));
 let body = await text();
@@ -379,6 +379,9 @@ if (created) {
 
 await page.setViewport({ width: 1366, height: 768 });
 await page.goto(`${BASE}/fixed-asset-investment`, { waitUntil: "networkidle0" });
+await page.select("#filter-org", "ORG-HQ::desc").catch(() => {});
+await page.select("#filter-asof", "2026-06-30").catch(() => {});
+await new Promise((r) => setTimeout(r, 300));
 await new Promise((r) => setTimeout(r, 500));
 await shot("11-investment-1366");
 body = await text();

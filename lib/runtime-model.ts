@@ -71,6 +71,7 @@ export interface IsolatedDataset {
   exposures: IsolatedExposure[];
   projectRoutes: IsolatedProjectRoute[];
   savedBatchKey?: string;
+  sourceRevisions?: Partial<Record<string, number>>;
 }
 
 export interface RunBatch {

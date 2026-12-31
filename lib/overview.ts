@@ -44,6 +44,8 @@ export interface OverviewScope {
   periodStart: string;
   periodEnd: string;
   ctx: IndicatorContext;
+  batches?: { kind: string; status: string; businessDate: string; ruleId: string; orgId: string; facts?: { orgId: string; objectId: string }[] }[];
+  evaluations?: { rule_id: string; subject_object_id: string; evaluated_at: string; formula_role?: string; window_end?: string }[];
 }
 
 function objectAllowedInScope(objectId: string, allowed: string[] | null): boolean {
@@ -291,6 +293,30 @@ export function hitRuleIds(scope: OverviewScope, domain?: DomainId): string[] {
   return [...new Set(validHitRecords(scope, domain).map((h) => h.ruleId))].sort();
 }
 
+export function executedRuleIds(input: {
+  orgIds: Set<string>;
+  allowedObjectIds: string[] | null;
+  periodStart: string;
+  periodEnd: string;
+  asOf: string;
+  batches?: { kind: string; status: string; businessDate: string; ruleId: string; orgId: string; facts?: { orgId: string; objectId: string }[] }[];
+}): string[] {
+  const ids = new Set<string>();
+  for (const e of seed.rule_evaluations) {
+    if (e.window_end < input.periodStart || e.window_end > input.periodEnd || e.evaluated_at > input.asOf) continue;
+    const orgId = ownerOfObject(e.subject_object_id);
+    if (!orgId || !input.orgIds.has(orgId) || !objectAllowedInScope(e.subject_object_id, input.allowedObjectIds)) continue;
+    ids.add(e.rule_id);
+  }
+  for (const b of input.batches ?? []) {
+    if (b.kind !== "formal" || b.status !== "completed" || b.businessDate > input.asOf) continue;
+    const facts = b.facts ?? [];
+    const visible = facts.some((f) => (input.orgIds.has(f.orgId) || (f.orgId === "ORG-TEST" && input.orgIds.has("ORG-TEST"))) && objectAllowedInScope(f.objectId, input.allowedObjectIds));
+    if (visible) ids.add(b.ruleId);
+  }
+  return [...ids].sort();
+}
+
 /**
  * 规则命中涉及单位：按命中对象的实际归属单位去重。
  * 不把仅因下级命中而出现的祖先汇总节点重复计入；总部或二级单位若有直接归属的命中对象，仍计入。
@@ -437,8 +463,19 @@ export function orgMonitorStatus(orgIds: Set<string>, scope: OverviewScope, doma
     if (isRetiredSupervisionDomain(d) || isRetiredSupervisionRuleId(e.rule_id)) return false;
     return domainMatches(d, domain);
   });
-  const runtimeHits = scope.risks.filter((r) => orgIds.has(r.owner_org_id) && r.source_kind === "auto" && r.first_seen_at <= scope.asOf);
-  if (evaluated.length === 0 && evals.length === 0 && runtimeHits.length === 0) {
+  const runtimeHits = scope.risks.filter((r) => orgIds.has(r.owner_org_id) && r.source_kind === "auto" && r.first_seen_at <= scope.asOf && (!domain || r.primary_domain === domain || r.domains.includes(domain)));
+  const formalFacts = (scope.batches ?? []).filter((b) => b.kind === "formal" && b.status === "completed" && b.businessDate <= scope.asOf).flatMap((b) => (b.facts ?? []).map((f) => ({ ...f, ruleId: b.ruleId })));
+  const domainFormal = formalFacts.filter((f) => {
+    if (!orgIds.has(f.orgId) && f.orgId !== "ORG-TEST") return false;
+    if (f.orgId === "ORG-TEST" && !orgIds.has("ORG-TEST")) return false;
+    if (!objectAllowedInScope(f.objectId, scope.allowedObjectIds)) return false;
+    const d = domainFromRule(f.ruleId) ?? (f.ruleId.includes("FA") ? "FA" : null);
+    if (domain && d && d !== domain) return false;
+    if (domain && !d && !f.ruleId.startsWith("NEW-FA") && domain !== "FA") return false;
+    if (domain === "FA" && (f.ruleId.startsWith("NEW-FA") || f.ruleId.startsWith("FA-"))) return true;
+    return !domain || d === domain;
+  });
+  if (evaluated.length === 0 && evals.length === 0 && runtimeHits.length === 0 && domainFormal.length === 0) {
     const insufficient = actual.filter((r) => r.status === "data_insufficient");
     const notDue = actual.filter((r) => r.status === "not_due");
     if (insufficient.length > 0) {
@@ -451,7 +488,7 @@ export function orgMonitorStatus(orgIds: Set<string>, scope: OverviewScope, doma
     if (candidates.length > 0) return "pending";
     return "not_started";
   }
-  if (runtimeHits.length > 0 && evaluated.length === 0 && evals.length === 0) return "complete";
+  if ((runtimeHits.length > 0 || domainFormal.length > 0) && evaluated.length === 0 && evals.length === 0) return "complete";
   if (required.length > 0 && evaluated.length < required.length) return "partial";
   const projectIds = inScopeProjects(orgIds, scope.allowedObjectIds, scope.periodStart, scope.periodEnd, scope.asOf).map((p) => p.id);
   const monitoredObjects = new Set([

@@ -89,7 +89,7 @@ export default function DomainPage({
   executionExtras?: (ctx: { phaseId: string | null; subtopicId: string | null; helpers: DomainHelpers }) => React.ReactNode;
 }) {
   const meta = DOMAIN_META[domain];
-  const { filters, risks, actions, user, canAct, catalog } = useDemoStore();
+  const { filters, risks, actions, user, canAct, catalog, runtime } = useDemoStore();
   const [tab, setTab] = useState("overview");
   const [phaseId, setPhaseId] = useState<string | null>(null);
   const [topicId, setTopicId] = useState<string | null>(null);
@@ -141,10 +141,10 @@ export default function DomainPage({
 
   const domainRisks = useMemo(
     () =>
-      snapshotRisksAtAsOf(risks, filters.asOf, actions).filter(
+      snapshotRisksAtAsOf(risks, filters.asOf, actions, runtime.hitLogs ?? []).filter(
         (r) => riskVisible(user, r) && riskMatches(r, { domain, orgScope: orgIds }),
       ),
-    [risks, actions, filters.asOf, domain, orgIds, user],
+    [risks, actions, filters.asOf, domain, orgIds, user, runtime.hitLogs],
   );
 
   const chevronItems: ChevronItem[] = useMemo(() => {
