@@ -1,4 +1,4 @@
-import { config } from "./config";
+import { canCaseAction, config, riskVisible } from "./config";
 import { nextSequence } from "./risks";
 import type { CaseAction, RiskCase, RiskStatus } from "./types";
 
@@ -54,6 +54,20 @@ export function reviewerUserId(): string {
   return config.users.find((u) => u.id === "USER-HQ-REVIEW")?.id ?? "USER-HQ-REVIEW";
 }
 
+export function canHandleRectification(
+  user: (typeof config.users)[number] | undefined,
+  risk: Pick<RiskCase, "owner_org_id" | "primary_object_id" | "domains" | "rule_id" | "scenario_ids">,
+): boolean {
+  return Boolean(user && user.status === "enabled" && riskVisible(user, risk) && canCaseAction(user, "submit_rectification"));
+}
+
+export function eligibleRectifiers(
+  risk: Pick<RiskCase, "owner_org_id" | "primary_object_id" | "domains" | "rule_id" | "scenario_ids">,
+  users = config.users,
+) {
+  return users.filter((u) => canHandleRectification(u, risk));
+}
+
 export function applyCaseAction(
   risks: RiskCase[],
   actions: CaseAction[],
@@ -84,11 +98,13 @@ export function applyCaseAction(
       break;
     case "confirm_rectification": {
       if (prev.status !== "investigating" && prev.status !== "tracking") return { risks, actions };
+      const rectifierId = input.assigneeUserId ?? userIdByName(input.responsible) ?? eligibleRectifiers(prev)[0]?.id ?? null;
+      const rectifier = config.users.find((u) => u.id === rectifierId);
+      if (!rectifierId || !canHandleRectification(rectifier, prev)) return { risks, actions };
       to = "rectifying";
       next.current_task_type = "rectification";
       next.investigation_conclusion = input.note;
-      const rectifierId = input.assigneeUserId ?? userIdByName(input.responsible) ?? "USER-A1";
-      const rectifierName = input.responsible ?? config.users.find((u) => u.id === rectifierId)?.name ?? input.actor;
+      const rectifierName = input.responsible ?? rectifier?.name ?? input.actor;
       next.assignee_user_id = rectifierId;
       next.assignee_display_name = rectifierName;
       next.rectification_plan = {
@@ -197,6 +213,7 @@ export function applyCaseAction(
     to_status: to,
     note: `${ACTION_LABEL[input.kind]}：${input.note}`,
     evidence_ids: input.evidenceIds ?? [],
+    due_date: next.current_task_due_date,
     effective_date: asOf,
     sequence: nextSequence(actions),
     recorded_at: new Date().toISOString(),

@@ -42,7 +42,7 @@ export default function FilterBar({ className = "" }: { className?: string }) {
       : []),
   ];
   const list = orgOptions.length ? orgOptions : seed.organizations;
-  const currentOrg = allowedOrgs.has(filters.orgId) ? filters.orgId : list[0]?.id ?? filters.orgId;
+  const currentOrg = filters.orgId === "ORG-TEST" || allowedOrgs.has(filters.orgId) ? filters.orgId : list[0]?.id ?? filters.orgId;
   const currentPeriodId =
     PERIOD_OPTIONS.find((p) => p.start === filters.periodStart && p.end === filters.periodEnd)?.id ??
     "custom";

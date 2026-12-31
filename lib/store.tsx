@@ -6,7 +6,8 @@ import { applyCaseAction, type ActionInput, type ActionKind } from "./case-workf
 import { riskAtAsOf } from "./risks";
 import type { CaseAction, RiskCase } from "./types";
 import { isolatedDataFingerprint, resolveRunParams, sourceBatchIdFor } from "./monitor-run";
-import { can, canCaseAction, config, defaultOrgFor, initialUserId, userById, type ConfigUser } from "./config";
+import { can, canCaseAction, config, defaultOrgFor, initialUserId, riskVisible, userById, type ConfigUser } from "./config";
+import type { CatalogRule, RuleVersion } from "./config-catalog";
 import {
   extractCatalog,
   hydrateCatalog,
@@ -162,6 +163,16 @@ function initialConfig(): ConfigPersist {
 }
 
 const applyAction = applyCaseAction;
+
+function publishedVersionAt(rule: CatalogRule | undefined, businessDate: string): RuleVersion | null {
+  if (!rule) return null;
+  const versions = [...(rule.versions ?? [])]
+    .filter((v) => v.effective_date <= businessDate)
+    .sort((a, b) => a.effective_date.localeCompare(b.effective_date) || a.at.localeCompare(b.at));
+  if (versions.length) return versions[versions.length - 1];
+  if (rule.published && rule.published.effective_date <= businessDate) return rule.published;
+  return null;
+}
 
 /**
  * 业务状态放在模块级外部存储中，通过 useSyncExternalStore 订阅：
@@ -348,6 +359,12 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       if (input.kind === "claim" && before.assignee_user_id && before.assignee_user_id !== user?.id && before.status === "investigating") {
         return { ok: false, message: "该事项已被其他人员认领，不能重复认领。" };
       }
+      if (input.kind === "confirm_rectification") {
+        const rectifier = snapshot.config.users.find((u) => u.id === input.assigneeUserId);
+        if (!input.assigneeUserId || !rectifier || !riskVisible(rectifier, before) || !canCaseAction(rectifier, "submit_rectification")) {
+          return { ok: false, message: "所选整改责任人无权查看或办理该事项，未生成待办。请改派有权人员。" };
+        }
+      }
       const res = applyAction(cur.risks, cur.actions, input, cur.runtime.businessDate);
       const updated = res.risks.find((r) => r.id === input.riskId);
       if (!updated || (updated.status === before.status && updated.assignee_user_id === before.assignee_user_id && input.kind !== "continue_tracking" && input.kind !== "assign")) {
@@ -458,13 +475,13 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
         const current = snap.state.risks.find((r) => r.id === id);
         if (!current) return undefined;
         if (filters.asOf === (snap.state.runtime?.businessDate ?? filters.asOf)) return current;
-        return riskAtAsOf(current, filters.asOf, snap.state.actions) ?? undefined;
+        return riskAtAsOf(current, filters.asOf, snap.state.actions, snap.state.runtime?.hitLogs ?? []) ?? undefined;
       },
       actionsFor: (id: string) =>
         snap.state.actions
           .filter((a) => a.risk_id === id && a.effective_date <= filters.asOf)
           .sort((a, b) => a.sequence - b.sequence),
-      materialsFor: (id: string) => snap.state.adoptedMaterials.filter((m) => m.riskId === id),
+      materialsFor: (id: string) => snap.state.adoptedMaterials.filter((m) => m.riskId === id && m.effective_date <= filters.asOf),
       canAct: (action: string) => can(user, action),
       canCase: (kind: string) => canCaseAction(user, kind),
       eacTrialPct: snap.config.eacTrialPct,
@@ -519,19 +536,28 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
       },
       saveIsolated: (data: IsolatedDataset) => {
         const cur = snapshot.state;
-        writeState({ ...cur, runtime: { ...cur.runtime, isolated: data } });
+        const savedBatchKey = `${cur.runtime.businessDate}|${JSON.stringify({
+          projects: data.projects,
+          payments: data.payments,
+          holdings: data.holdings,
+          events: data.events,
+          exposures: data.exposures,
+          projectRoutes: data.projectRoutes,
+        })}`;
+        writeState({ ...cur, runtime: { ...cur.runtime, isolated: { ...data, savedBatchKey } } });
       },
       runMonitor: (input) => {
         const cur = snapshot.state;
         const rule = snapshot.config.catalog.rules.find((r) => r.id === input.ruleId);
+        const effective = input.kind === "formal" ? publishedVersionAt(rule, cur.runtime.businessDate) : null;
         const params = resolveRunParams(
           input.kind,
           input.params,
           rule?.draft_parameters ?? input.params,
-          rule?.published?.parameters ?? input.params,
+          effective?.parameters ?? rule?.published?.parameters ?? input.params,
         );
-        const version = input.kind === "trial" ? `DRAFT-${rule?.version_id ?? "V0"}` : (rule?.published?.version ?? input.ruleVersion);
-        const fingerprint = isolatedDataFingerprint(cur.runtime.isolated, input.ruleId);
+        const version = input.kind === "trial" ? `DRAFT-${rule?.version_id ?? "V0"}` : (effective?.version ?? rule?.published?.version ?? input.ruleVersion);
+        const fingerprint = isolatedDataFingerprint(cur.runtime.isolated, input.ruleId, input.template ?? rule?.executable_template);
         const sourceBatchId = input.sourceBatchId.startsWith("SRC-")
           ? input.sourceBatchId
           : sourceBatchIdFor({
@@ -541,6 +567,8 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
               dataFingerprint: fingerprint,
               periodStart: input.periodStart,
               periodEnd: input.periodEnd,
+              businessDate: cur.runtime.businessDate,
+              savedBatchKey: cur.runtime.isolated?.savedBatchKey,
             });
         const template =
           input.template ??
@@ -556,7 +584,7 @@ export function DemoStoreProvider({ children }: { children: React.ReactNode }) {
             orgId: scopedOrg === "ORG-TEST" ? "ORG-TEST" : input.orgId,
             params,
             ruleVersion: version,
-            published: Boolean(rule?.published) && rule?.status === "published",
+            published: Boolean(effective) && rule?.status === "published",
             enabled: rule?.enabled !== false && rule?.status !== "disabled",
             template,
             actor: { id: user?.id ?? "unknown", name: user?.name ?? "监管人员" },

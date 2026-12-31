@@ -14,6 +14,12 @@ export const OPEN_RECTIFICATION_STATUSES: RiskStatus[] = ["rectifying", "pending
 
 export const isOpen = (r: RiskCase) => OPEN_STATUSES.includes(r.status);
 
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 export function isOpenRectificationStatus(status: RiskStatus | null | undefined): boolean {
   return Boolean(status && OPEN_RECTIFICATION_STATUSES.includes(status));
 }
@@ -131,13 +137,41 @@ function taskTypeForStatus(status: RiskStatus): RiskCase["current_task_type"] {
   return "investigation";
 }
 
-export function riskAtAsOf(r: RiskCase, asOf: string, actions: CaseAction[] = seed.case_actions): RiskCase | null {
+export function riskAtAsOf(
+  r: RiskCase,
+  asOf: string,
+  actions: CaseAction[] = seed.case_actions,
+  hitLogs: { riskId: string; businessDate: string; severity: RiskCase["severity"]; ruleVersion?: string }[] = [],
+): RiskCase | null {
   const status = statusAtAsOf(r, asOf, actions);
   if (!status) return null;
   const relevant = actions
     .filter((a) => a.risk_id === r.id && a.effective_date <= asOf)
     .sort((a, b) => a.sequence - b.sequence || a.effective_date.localeCompare(b.effective_date));
   const snap: RiskCase = { ...r, status, current_task_type: taskTypeForStatus(status) };
+  const hits = hitLogs
+    .filter((h) => h.riskId === r.id && h.businessDate <= asOf)
+    .sort((a, b) => a.businessDate.localeCompare(b.businessDate));
+  if (hits.length) {
+    const lastHit = hits[hits.length - 1];
+    snap.severity = lastHit.severity;
+    snap.last_seen_at = lastHit.businessDate;
+    if (lastHit.ruleVersion) snap.rule_version = lastHit.ruleVersion;
+  } else if (r.last_seen_at > asOf) {
+    snap.last_seen_at = r.first_seen_at <= asOf ? r.first_seen_at : r.last_seen_at;
+  }
+  const confirmed = relevant.some((a) => a.action === "confirm_rectification");
+  const submitted = relevant.some((a) => a.action === "submit_rectification");
+  if (!confirmed) {
+    snap.rectification_plan = undefined;
+    snap.investigation_conclusion = relevant.some((a) => a.action === "start_tracking") ? snap.investigation_conclusion : undefined;
+  }
+  if (!submitted) snap.rectification_completion_note = undefined;
+  const lastDue = [...relevant].reverse().find((a) => a.due_date)?.due_date;
+  if (lastDue) snap.current_task_due_date = lastDue;
+  else if (!confirmed && r.rectification_plan) {
+    snap.current_task_due_date = r.first_seen_at ? addDays(r.first_seen_at, 10) : snap.current_task_due_date;
+  }
   if (status !== "closed" && status !== "excluded") {
     snap.closed_at = null;
     snap.close_reason = null;

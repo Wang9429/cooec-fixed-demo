@@ -36,7 +36,7 @@ import { ActionCell, FormDrawer, SaveBar, denyTitle, fieldClass } from "./shared
 type Mode = "view" | "edit" | "create" | null;
 
 export default function RulesTab() {
-  const { catalog, saveCatalog, canAct, user, risks, filters, runMonitor, runtime } = useDemoStore();
+  const { catalog, saveCatalog, canAct, user, risks, filters, runMonitor, runtime, businessDate } = useDemoStore();
   const [runFlash, setRunFlash] = useState<string | null>(null);
   const canRead = canAct("config.rules.read") || canAct("config.rules.edit");
   const canEdit = canAct("config.rules.edit") || canAct("config.test");
@@ -140,7 +140,7 @@ export default function RulesTab() {
       at: new Date().toISOString(),
       operator: user?.name ?? "监管人员",
       scope: "授权范围内适用对象",
-      effective_date: filters.asOf,
+      effective_date: businessDate,
       parameters:
         rule.primary_subscenario_id === "CASH2-S039"
           ? cashS039ParamsForPublish(rule.draft_parameters)
@@ -347,6 +347,7 @@ export default function RulesTab() {
                               enabled: draft.enabled,
                               kind: "trial",
                               orgId: draft.scope_org_id ?? filters.orgId,
+                              includeChildren: filters.includeChildren,
                               periodStart: filters.periodStart,
                               periodEnd: filters.periodEnd,
                               sourceBatchId: `TRIAL-${draft.id}-${Date.now()}`,
@@ -376,6 +377,7 @@ export default function RulesTab() {
                               enabled: draft.enabled,
                               kind: "trial",
                               orgId: draft.scope_org_id ?? filters.orgId,
+                              includeChildren: filters.includeChildren,
                               periodStart: filters.periodStart,
                               periodEnd: filters.periodEnd,
                               sourceBatchId: `TRIAL-${draft.id}-${Date.now()}`,
@@ -399,6 +401,7 @@ export default function RulesTab() {
                               enabled: draft.enabled,
                               kind: "formal",
                               orgId: draft.scope_org_id ?? filters.orgId,
+                              includeChildren: filters.includeChildren,
                               periodStart: filters.periodStart,
                               periodEnd: filters.periodEnd,
                               sourceBatchId: `FORMAL-${draft.id}-${draft.published?.version ?? "NA"}-${filters.orgId}`,

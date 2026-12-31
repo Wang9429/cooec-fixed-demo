@@ -390,6 +390,7 @@ export interface CaseAction {
   to_status?: RiskStatus;
   note: string;
   evidence_ids?: string[];
+  due_date?: string | null;
   effective_date: string;
   sequence: number;
   recorded_at: string;

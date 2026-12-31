@@ -242,7 +242,7 @@ export function canUrge(user: ConfigUser | undefined): boolean {
 
 export function canCaseAction(user: ConfigUser | undefined, kind: string): boolean {
   if (!user) return false;
-  if (user.id === "USER-HQ-REVIEW" && kind !== "pass_verification" && kind !== "return_verification") {
+  if (user.id === "USER-HQ-REVIEW" && kind !== "pass_verification" && kind !== "return_verification" && kind !== "adopt_verification") {
     return false;
   }
   const needed = ACTION_MAP[kind] ?? [];

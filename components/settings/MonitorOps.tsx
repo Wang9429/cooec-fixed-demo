@@ -7,7 +7,7 @@ import { ruleRuntimeKind } from "@/lib/config-catalog";
 import { useDemoStore } from "@/lib/store";
 
 export default function MonitorOps() {
-  const { runtime, businessDate, setBusinessDate, saveIsolated, runMonitor, checkReminders, catalog, filters, canAct } = useDemoStore();
+  const { runtime, businessDate, setBusinessDate, saveIsolated, runMonitor, checkReminders, catalog, filters, setFilters, canAct } = useDemoStore();
   const [flash, setFlash] = useState<string | null>(null);
   const [eac, setEac] = useState("9600");
   const [budget, setBudget] = useState("10000");
@@ -81,7 +81,15 @@ export default function MonitorOps() {
       {flash && <Notice tone="brand">{flash}</Notice>}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mt-3">
         <Field label="办理生效日">
-          <input className={inputClass} type="date" value={businessDate} onChange={(e) => setBusinessDate(e.target.value)} />
+          <input
+            className={inputClass}
+            type="date"
+            value={businessDate}
+            onChange={(e) => {
+              setBusinessDate(e.target.value);
+              if (filters.asOf === businessDate) setFilters({ asOf: e.target.value });
+            }}
+          />
         </Field>
         <Field label="测试项目批准概算（万元）">
           <input className={inputClass} value={budget} onChange={(e) => setBudget(e.target.value)} />

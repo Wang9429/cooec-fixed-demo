@@ -70,6 +70,7 @@ export interface IsolatedDataset {
   events: IsolatedEvent[];
   exposures: IsolatedExposure[];
   projectRoutes: IsolatedProjectRoute[];
+  savedBatchKey?: string;
 }
 
 export interface RunBatch {

@@ -383,7 +383,7 @@ await new Promise((r) => setTimeout(r, 500));
 await shot("11-investment-1366");
 body = await text();
 const visible1366 = await page.evaluate(() => {
-  const names = ["在管投资项目数", "投资计划执行率", "预计完工投资偏差率", "预计超概项目数", "重大资产低利用率净值占比", "储备谋划", "运营及后评价", "监管场景执行情况"];
+  const names = ["在管投资项目数", "投资计划执行率", "预计完工投资偏差率", "预计超概项目数", "重大资产低利用率净值占比", "储备谋划", "可研论证", "决策审批", "设计概算", "采办管理", "建设实施", "验收投用", "运营及后评价", "监管场景执行情况"];
   const inView = (text) => [...document.querySelectorAll("body *")].some((el) => {
     if (!(el.textContent || "").includes(text)) return false;
     const r = el.getBoundingClientRect();
@@ -403,10 +403,8 @@ await page.goto(`${BASE}/settings?tab=rules`, { waitUntil: "networkidle0" });
 log("T17", "配置管理员可打开规则页", (await text()).includes("监测规则"));
 await switchUser("总部监管人员A");
 
-const hydration = errors.filter((e) => e.includes("React error #418") || e.includes("Hydration"));
-const unexpected = errors.filter((e) => !e.includes("React error #418") && !e.includes("Hydration"));
-log("T17", "无新增未捕获脚本错误", unexpected.length === 0, unexpected.slice(0, 3).join(" | ") || (hydration.length ? `保留水合告警 ${hydration.length} 条，未从原始记录删除` : ""));
-fs.writeFileSync(`${OUT}/page-errors.json`, JSON.stringify({ errors, hydration, unexpected }, null, 2));
+log("T17", "无新增未捕获脚本错误", errors.length === 0, errors.slice(0, 3).join(" | "));
+fs.writeFileSync(`${OUT}/page-errors.json`, JSON.stringify({ errors }, null, 2));
 
 const failed = results.filter((r) => !r.ok);
 fs.writeFileSync(`${OUT}/t01-t18-results.json`, JSON.stringify({ results, failed: failed.length }, null, 2));

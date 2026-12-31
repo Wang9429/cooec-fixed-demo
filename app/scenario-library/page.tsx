@@ -86,7 +86,7 @@ export default function ScenarioLibraryPage() {
       liveCatalog.subscenarios.filter((s) => {
         if (isRetiredSupervisionDomain(s.domain)) return false;
         if (domainFilter !== "all" && s.domain !== domainFilter) return false;
-        if (adoptionFilter !== "all" && s.execution_mode !== adoptionFilter && adoptionFilter !== "结构化监测") return false;
+        if (adoptionFilter !== "all" && s.execution_mode !== adoptionFilter) return false;
         if (q.trim()) {
           const k = q.trim().toLowerCase();
           return `${s.id}${s.name}`.toLowerCase().includes(k);
@@ -168,10 +168,10 @@ export default function ScenarioLibraryPage() {
           {tab === "scenarios" && (
             <div className="w-[150px] max-w-full">
               <select className={selectClass} value={adoptionFilter} onChange={(e) => setAdoptionFilter(e.target.value)}>
-                <option value="all">全部纳入方式</option>
-                <option value="结构化监测">结构化监测</option>
-                <option value="线索核查">线索核查</option>
-                <option value="核查依据">核查依据</option>
+                <option value="all">全部执行方式</option>
+                <option value="structured_automatic">自动监测</option>
+                <option value="rule_ai_human">规则辅助人工</option>
+                <option value="professional_review_support">专业核查支持</option>
               </select>
             </div>
           )}
@@ -202,7 +202,7 @@ export default function ScenarioLibraryPage() {
                   "",
                   (catalog.scenarios.find((x) => x.id === s.id)?.indicator_ids ?? []).join("/"),
                 ]),
-                { title: "投资监管场景清单", scopeLines: [`版本 ${catalog.version}`, `来源文件 ${catalog.source.filename}`] },
+                { title: "监管场景清单", scopeLines: [`版本 ${catalog.version}`, `来源文件 ${catalog.source.filename}`] },
               );
             }}
           >
@@ -225,7 +225,8 @@ export default function ScenarioLibraryPage() {
                   {graphFocus === domain.id || graphFocus?.startsWith(domain.id) || groups.some((g) => graphFocus === g.id || liveCatalog.subscenarios.some((s) => s.parent_id === g.id && s.id === graphFocus)) ? (
                     <div className="px-3 pb-3 space-y-2">
                       {groups.map((g) => {
-                        const subs = liveCatalog.subscenarios.filter((s) => s.parent_id === g.id);
+                        const visibleIds = new Set(catalogRows.map((row) => row.id));
+                        const subs = liveCatalog.subscenarios.filter((s) => s.parent_id === g.id && visibleIds.has(s.id));
                         const openGroup = graphFocus === g.id || subs.some((s) => s.id === graphFocus);
                         return (
                           <div key={g.id} className="pl-3 border-l border-line">
@@ -286,7 +287,7 @@ export default function ScenarioLibraryPage() {
                 key: "adoption",
                 title: "纳入方式",
                 width: "116px",
-                render: (s) => <Tag tone="brand">{s.execution_mode}</Tag>,
+                render: (s) => <Tag tone="brand">{s.execution_mode === "structured_automatic" ? "自动监测" : s.execution_mode === "rule_ai_human" ? "规则辅助人工" : s.execution_mode === "professional_review_support" ? "专业核查支持" : s.execution_mode}</Tag>,
               },
               { key: "phase", title: "主归属阶段", width: "120px", render: (s) => phaseName(s.primary_phase_id) },
               {

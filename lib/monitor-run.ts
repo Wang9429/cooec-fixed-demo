@@ -1,4 +1,13 @@
+import { extractCatalog } from "./config-catalog";
+import { templateFromParams, templateOfRule, type RuleTemplateId } from "./rule-engine";
 import type { IsolatedDataset } from "./runtime-model";
+
+export function templateForRule(ruleId: string, explicit?: string | null): RuleTemplateId | null {
+  const direct = templateOfRule(ruleId, explicit);
+  if (direct) return direct;
+  const rule = extractCatalog().rules.find((r) => r.id === ruleId);
+  return templateOfRule(ruleId, rule?.executable_template) ?? templateFromParams(rule?.draft_parameters) ?? templateFromParams(rule?.published?.parameters);
+}
 
 export function resolveRunParams<T extends Record<string, unknown>>(
   kind: "trial" | "formal",
@@ -10,15 +19,16 @@ export function resolveRunParams<T extends Record<string, unknown>>(
   return { ...published };
 }
 
-export function isolatedDataFingerprint(isolated: IsolatedDataset | null | undefined, ruleId: string): string {
+export function isolatedDataFingerprint(isolated: IsolatedDataset | null | undefined, ruleId: string, template?: string | null): string {
   if (!isolated) return "seed";
-  if (ruleId === "FA-R20-01" || ruleId.includes("FA")) {
+  const kind = templateForRule(ruleId, template);
+  if (kind === "eac_ratio") {
     return isolated.projects.map((p) => `${p.id}|${p.effective_approved_budget}|${p.eac}|${p.eac_complete}`).sort().join(";") || "empty-fa";
   }
-  if (ruleId === "CASH-R05" || ruleId.includes("CASH")) {
+  if (kind === "duplicate_payment") {
     return isolated.payments.map((p) => `${p.id}|${p.voucher_id}|${p.amount_wan_cny}|${p.counterparty_id}`).sort().join(";") || "empty-cash";
   }
-  if (ruleId === "PTY-R01" || ruleId.includes("PTY")) {
+  if (kind === "holding_consistency") {
     return isolated.holdings.map((h) => `${h.id}|${h.source_type}|${h.pct}|${h.effective_date}|${h.snapshot_date}`).sort().join(";") || "empty-pty";
   }
   return [
@@ -35,6 +45,9 @@ export function sourceBatchIdFor(input: {
   dataFingerprint: string;
   periodStart: string;
   periodEnd: string;
+  businessDate?: string;
+  savedBatchKey?: string;
 }): string {
-  return `SRC-${input.ruleId}-${input.ruleVersion}-${input.orgId}-${input.periodStart}-${input.periodEnd}-${input.dataFingerprint}`;
+  const stamp = input.savedBatchKey || input.businessDate || "nodate";
+  return `SRC-${input.ruleId}-${input.ruleVersion}-${input.orgId}-${input.periodStart}-${input.periodEnd}-${stamp}-${input.dataFingerprint}`;
 }

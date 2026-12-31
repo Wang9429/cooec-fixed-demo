@@ -22,6 +22,8 @@ import {
   type TodoRecord,
 } from "./runtime-model";
 import { config, riskVisible } from "./config";
+import { descendantOrgIds } from "./org";
+import { templateForRule } from "./monitor-run";
 import type { CaseAction, DomainId, RiskCase, RuleEvaluation, Severity } from "./types";
 
 export interface RuntimeActor {
@@ -67,13 +69,20 @@ function cloneRuntime(runtime: RuntimeState): RuntimeState {
   return JSON.parse(JSON.stringify(runtime)) as RuntimeState;
 }
 
-function orgAllowed(orgId: string, scopeOrg: string, isolated: IsolatedDataset | null): boolean {
+function includeChildrenOf(scopeOrg: string, includeChildren?: boolean): boolean {
+  if (typeof includeChildren === "boolean") return includeChildren;
+  return scopeOrg === "ORG-HQ" || scopeOrg === "all";
+}
+
+function orgAllowed(orgId: string, scopeOrg: string, isolated: IsolatedDataset | null, includeChildren?: boolean): boolean {
+  const withChildren = includeChildrenOf(scopeOrg, includeChildren);
   if (orgId === "ORG-TEST" || isolated?.orgId === orgId) {
-    return scopeOrg === "ORG-TEST" || scopeOrg === "ORG-HQ" || scopeOrg === "all";
+    return scopeOrg === "ORG-TEST" || ((scopeOrg === "ORG-HQ" || scopeOrg === "all") && withChildren);
   }
-  if (scopeOrg === "ORG-HQ" || scopeOrg === "all") return true;
+  if (scopeOrg === "all") return true;
+  if (scopeOrg === "ORG-HQ") return withChildren || orgId === "ORG-HQ";
   if (orgId === scopeOrg) return true;
-  return orgId === scopeOrg;
+  return withChildren && descendantOrgIds(scopeOrg).includes(orgId);
 }
 
 function includeIsolated(scopeOrg: string): boolean {
@@ -81,18 +90,19 @@ function includeIsolated(scopeOrg: string): boolean {
 }
 
 function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact[]; template: RuleTemplateId } | { error: string } {
-  const template = templateOfRule(req.ruleId, req.template) ?? templateOfRule(req.ruleId, typeof req.params.executable_template === "string" ? req.params.executable_template : null);
+  const template = templateForRule(req.ruleId, req.template) ?? templateOfRule(req.ruleId, typeof req.params.executable_template === "string" ? req.params.executable_template : null);
   if (!template) return { error: "当前规则没有可执行模板，不能伪造执行成功。" };
   const params = mergeParams(template, req.params);
   const isolated = runtime.isolated;
   const useIsolated = req.orgId === "ORG-TEST";
   const withIsolated = includeIsolated(req.orgId);
+  const inScope = (orgId: string) => orgAllowed(orgId, req.orgId, isolated, req.includeChildren);
 
   if (template === "eac_ratio") {
     const seedProjects = useIsolated
       ? []
       : seed.fixed_asset_projects
-          .filter((p) => orgAllowed(p.owner_org_id, req.orgId, isolated))
+          .filter((p) => inScope(p.owner_org_id))
           .map((p) => ({
             id: p.id,
             name: p.name,
@@ -102,7 +112,7 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
             eac_complete: p.eac_complete ?? (p.eac != null),
             budget_version_valid: p.effective_approved_budget != null,
           }));
-    const extra = withIsolated ? (isolated?.projects ?? []).filter((p) => orgAllowed(p.owner_org_id, req.orgId, isolated) || req.orgId === "ORG-HQ" || req.orgId === "ORG-TEST") : [];
+    const extra = withIsolated ? (isolated?.projects ?? []).filter((p) => inScope(p.owner_org_id)) : [];
     return { template, facts: evaluateFaProjects([...seedProjects, ...extra], params) };
   }
 
@@ -127,8 +137,8 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
               direction: t.direction,
             };
           })
-          .filter((p) => orgAllowed(p.payer_org_id, req.orgId, isolated));
-    const extra = withIsolated ? (isolated?.payments ?? []) : [];
+          .filter((p) => inScope(p.payer_org_id));
+    const extra = withIsolated ? (isolated?.payments ?? []).filter((p) => inScope(p.payer_org_id)) : [];
     return { template, facts: evaluateDuplicatePayments([...seedPays, ...extra], params) };
   }
 
@@ -141,8 +151,9 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
             ...row,
             owner_org_id: matter?.owner_org_id ?? "ORG-A1",
           };
-        });
-    const extra = withIsolated ? (isolated?.holdings ?? []) : [];
+        })
+        .filter((row) => inScope(row.owner_org_id));
+    const extra = withIsolated ? (isolated?.holdings ?? []).filter((row) => inScope(row.owner_org_id)) : [];
     return { template, facts: evaluateHoldings([...seedRows, ...extra], params) };
   }
 
@@ -162,7 +173,7 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
   const seedProjects = useIsolated
     ? []
     : seed.engineering_projects
-        .filter((p) => p.country !== "中国")
+        .filter((p) => p.country !== "中国" && inScope(p.owner_org_id))
         .map((p) => ({ id: p.id, name: p.name, owner_org_id: p.owner_org_id, route_ids: p.route_ids }));
   const seedExp = useIsolated
     ? []
@@ -178,11 +189,14 @@ function collectFacts(req: RunRequest, runtime: RuntimeState): { facts: EvalFact
     template,
     facts: evaluateEventExposure(
       [...seedEvents, ...(withIsolated ? isolated?.events ?? [] : [])],
-      [...seedProjects, ...(withIsolated ? isolated?.projectRoutes ?? [] : [])],
-      [...seedExp, ...(withIsolated ? isolated?.exposures ?? [] : [])],
+      [...seedProjects, ...(withIsolated ? (isolated?.projectRoutes ?? []).filter((p) => inScope(p.owner_org_id)) : [])],
+      [...seedExp, ...(withIsolated ? isolated?.exposures ?? [] : [])].filter((e) => {
+        const project = [...seedProjects, ...(isolated?.projectRoutes ?? [])].find((p) => p.id === e.project_id);
+        return project ? inScope(project.owner_org_id) : false;
+      }),
       params,
       runtime.businessDate,
-    ),
+    ).filter((f) => inScope(f.orgId)),
   };
 }
 
@@ -265,12 +279,13 @@ function openTodo(runtime: RuntimeState, risk: RiskCase, node: TodoRecord["node"
   return todo;
 }
 
-function sameOpenRisk(risks: RiskCase[], ruleId: string, fact: EvalFact): RiskCase | undefined {
+function sameOpenRisk(risks: RiskCase[], ruleId: string, fact: EvalFact, template?: string | null): RiskCase | undefined {
+  const kind = templateForRule(ruleId, template);
   return risks.find((r) => {
     if (r.rule_id !== ruleId) return false;
     if (["closed", "excluded"].includes(r.status)) return false;
     if (r.hit_fingerprint && r.hit_fingerprint === fact.fingerprint) return true;
-    if (ruleId === "INT-R01") return false;
+    if (kind === "event_route_exposure") return false;
     if (r.primary_object_id === fact.objectId) return true;
     return false;
   });
@@ -372,7 +387,7 @@ export function trialOrRun(bundle: RuntimeBundle, req: RunRequest): { bundle: Ru
       continue;
     }
 
-    const open = sameOpenRisk(risks, req.ruleId, fact);
+    const open = sameOpenRisk(risks, req.ruleId, fact, collected.template);
     if (open) {
       const upgraded = open.severity === "yellow" && fact.severity === "red";
       open.last_seen_at = runtime.businessDate;

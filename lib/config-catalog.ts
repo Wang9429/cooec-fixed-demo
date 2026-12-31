@@ -667,6 +667,14 @@ export function validateRule(r: CatalogRule, subs: CatalogSubscenario[], all: Ca
     if (typeof pct !== "number" || Number.isNaN(pct)) errors.deviation_gt_pct = "请填写数字阈值";
     else if (pct < 0 || pct > 100) errors.deviation_gt_pct = "偏差率阈值应在 0–100 之间";
   }
+  const attention = r.draft_parameters.attention_eac_ratio_gte;
+  const redLine = r.draft_parameters.red_eac_ratio_gt;
+  if (attention !== undefined || redLine !== undefined) {
+    const a = Number(attention ?? 0.95);
+    const red = Number(redLine ?? 1);
+    if (!Number.isFinite(a) || !Number.isFinite(red)) errors.attention_eac_ratio_gte = "关注下限和高风险线须为数字";
+    else if (a > red) errors.attention_eac_ratio_gte = `关注下限 ${a} 高于高风险线 ${red}，分级区间冲突`;
+  }
   if (r.primary_subscenario_id === "CASH2-S039") {
     const raw = r.draft_parameters.amount_tolerance_wan;
     const n = Number(raw ?? 0);

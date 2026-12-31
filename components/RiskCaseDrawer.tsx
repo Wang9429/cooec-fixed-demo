@@ -30,6 +30,7 @@ import { isRetiredScenarioId, isRetiredSupervisionDomain, visibleSupervisionDoma
 import { orgPath } from "@/lib/org";
 import { daysBetween, fmtDate } from "@/lib/format";
 import { isIndependentReviewer, objectAllowed, riskVisible } from "@/lib/config";
+import { eligibleRectifiers } from "@/lib/case-workflow";
 import { isScenarioMonitoringActive, liveRule } from "@/lib/live-config";
 import { draftsForRisk } from "@/lib/materials";
 import { allRuleEvaluations } from "@/lib/evaluations";
@@ -255,7 +256,7 @@ function RiskCaseDrawerBody({
   const visibleScenarios = risk.scenario_ids.filter((id) => !isRetiredScenarioId(id));
   const evidences = risk.evidence_ids.map((id) => evidenceById(id)).filter(Boolean);
   const ruleEvals = allRuleEvaluations().filter(
-    (e) => e.risk_ids.includes(risk.id) || (e.subject_object_id === risk.primary_object_id && e.rule_id === risk.rule_id),
+    (e) => e.risk_ids.includes(risk.id) && e.formula_role !== "trial" && e.evaluated_at <= filters.asOf,
   );
   const trialFallback =
     ruleEvals.length === 0
@@ -280,6 +281,10 @@ function RiskCaseDrawerBody({
     }
     if (pending.needsMeasure && measure.trim().length < 4) {
       setFormError("确认需整改必须填写整改措施。");
+      return;
+    }
+    if (pending.kind === "confirm_rectification" && !eligibleRectifiers(risk, configUsers).some((u) => u.id === rectifierUserId)) {
+      setFormError("所选整改责任人无权查看或办理该事项，请改派有权人员。");
       return;
     }
     if (pending.kind === "submit_rectification" && risk.id === "R07" && !adoptedRect) {
@@ -380,7 +385,12 @@ function RiskCaseDrawerBody({
                   setNote("");
                   setMeasure(risk.rectification_plan?.measure ?? "");
                   setResponsible(risk.rectification_plan?.responsible_display_name ?? "三级单位A1经办人员");
-                  setRectifierUserId(risk.rectification_plan?.responsible_user_id ?? "USER-A1");
+                  setRectifierUserId(
+                    risk.rectification_plan?.responsible_user_id ??
+                      eligibleRectifiers(risk, configUsers).find((u) => u.id === "USER-A1")?.id ??
+                      eligibleRectifiers(risk, configUsers).find((u) => u.id !== user?.id)?.id ??
+                      "",
+                  );
                   setDue(risk.rectification_plan?.due_date ?? risk.current_task_due_date ?? "");
                   setFormError(null);
                   setFlash(null);
@@ -475,7 +485,7 @@ function RiskCaseDrawerBody({
                         setResponsible(configUsers.find((u) => u.id === e.target.value)?.name ?? "");
                       }}
                     >
-                      {configUsers.filter((u) => u.status === "enabled" && (u.role_ids.includes("ROLE-UNIT") || u.role_ids.includes("ROLE-PROJECT") || u.id === "USER-A1")).map((u) => (
+                      {eligibleRectifiers(risk, configUsers).map((u) => (
                         <option key={u.id} value={u.id}>{u.name}</option>
                       ))}
                     </select>

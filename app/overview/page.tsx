@@ -97,6 +97,8 @@ export default function OverviewPage() {
   const [objectScope, setObjectScope] = useState<ObjectQuery | null>(null);
   const [unitScope, setUnitScope] = useState<UnitQuery | null>(null);
   const [hitList, setHitList] = useState<{ title: string; orgIds: Set<string>; domain?: DomainId } | null>(null);
+  const [sceneListOpen, setSceneListOpen] = useState(false);
+  const [execListOpen, setExecListOpen] = useState(false);
   const [projectType, setProjectType] = useState<string>("all");
   const listScrollRef = useRef(0);
 
@@ -278,8 +280,8 @@ export default function OverviewPage() {
             { key: "units", name: "纳管单位", value: managedOrgCount(orgIds), unit: "家", note: includesHeadquarters(orgIds) ? "含当前单位及授权范围内下属" : "当前组织范围", open: () => setUnitScope({ title: "纳管单位", orgIds }) },
             { key: "projects", name: "纳管项目", value: projectRows.length, unit: "个", note: "投资项目与境外项目按统一标识去重", open: () => { setProjectType("all"); setObjectScope({ title: `纳管项目｜${orgFilterCaption(filters.orgId, filters.includeChildren)}`, mode: "projects", orgIds, focusOrgId: filters.orgId, includeChildren: filters.includeChildren }); } },
             { key: "hits", name: "规则命中涉及单位", value: hitMetric.display, unit: hitMetric.display === "—" ? "" : "家", note: hitMetric.caption, open: () => setUnitScope({ title: "规则命中涉及单位", orgIds, hitOnly: true }) },
-            { key: "scenes", name: "纳入监测场景", value: monitoredScenarioCount, unit: "项", note: "已配置监测关联的场景，不等于线下识别总量", open: () => undefined },
-            { key: "rules", name: "实际执行规则", value: executedRuleCount, unit: "条", note: "统计窗口内留下执行记录的规则编号去重", open: () => setHitList({ title: "命中规则", orgIds }) },
+            { key: "scenes", name: "纳入监测场景", value: monitoredScenarioCount, unit: "项", note: "已配置监测关联的场景，不等于线下识别总量", open: () => setSceneListOpen(true) },
+            { key: "rules", name: "实际执行规则", value: executedRuleCount, unit: "条", note: "统计窗口内留下执行记录的规则编号去重", open: () => setExecListOpen(true) },
           ].map((item) => (
             <button key={item.key} type="button" onClick={() => { openOverlay(); item.open(); }}>
               <div className="text-[13px] text-textsub">{item.name}</div>
@@ -658,6 +660,35 @@ export default function OverviewPage() {
         />
       </Modal>
 
+      <Modal
+        open={sceneListOpen}
+        onClose={() => setSceneListOpen(false)}
+        title="纳入监测场景"
+        subtitle={scopeLabel}
+        width={720}
+      >
+        <ul className="space-y-1 text-[13px]">
+          {[...new Set(seed.scenario_monitoring_coverage.filter((row) => row.rule_ids?.length).map((row) => row.scenario_id))].map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      </Modal>
+      <Modal
+        open={execListOpen}
+        onClose={() => setExecListOpen(false)}
+        title="实际执行规则"
+        subtitle={scopeLabel}
+        width={720}
+      >
+        <ul className="space-y-1 text-[13px]">
+          {[...new Set([
+            ...seed.rule_evaluations.filter((e) => e.window_end >= filters.periodStart && e.window_end <= filters.periodEnd && e.evaluated_at <= filters.asOf).map((e) => e.rule_id),
+            ...(runtime.batches ?? []).filter((b) => b.kind === "formal" && b.status === "completed" && b.businessDate <= filters.asOf).map((b) => b.ruleId),
+          ])].sort().map((id) => (
+            <li key={id}>{id}</li>
+          ))}
+        </ul>
+      </Modal>
       <Modal
         open={Boolean(hitList)}
         onClose={() => {
